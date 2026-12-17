@@ -1,0 +1,296 @@
+//! Command line, including the Windows screensaver conventions.
+//! Adapted from matrixdreams-scr / drivey-scr / NoSignal (MIT; portions
+//! copyright (c) 2026 kay-dutch).
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use clap::{Parser, ValueEnum};
+use fluoddity_core::display::Look;
+
+/// What the views draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ViewArg {
+    /// One sprite per particle (upstream's default).
+    Particles,
+    /// The trail field, coloured by direction.
+    Trail,
+}
+
+/// How the program was asked to run.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mode {
+    /// Full screen on every monitor, exit on any input.
+    Saver,
+    /// `n` small windows, one simulated monitor each, for development.
+    Test(usize),
+    /// One resizable window.
+    Window,
+    /// Render `--seconds` headless and save the last frame as a PNG.
+    Dump {
+        /// Output file.
+        path: PathBuf,
+    },
+    /// Render frames offscreen as fast as the GPU allows and report the
+    /// time per frame.
+    Bench(u32),
+    /// Windows screensaver preview inside the control panel's window.
+    Preview(isize),
+    /// The settings (a dialog on Windows later; for now, nothing).
+    Configure {
+        /// The window handle from `/c:hwnd`.
+        parent: Option<isize>,
+    },
+}
+
+/// Fluoddity, aphid91's particle simulation, as a screensaver.
+#[derive(Debug, Parser)]
+#[command(name = "fluoddity-scr", version, about, long_about = None)]
+pub struct Cli {
+    /// Run as the screensaver: full screen on every monitor, exit on any
+    /// input (also the default).
+    #[arg(short = 's', long)]
+    pub saver: bool,
+
+    /// N windows, as N monitors side by side, three to a row.
+    #[arg(short = 't', long, value_name = "N")]
+    pub test: Option<usize>,
+
+    /// One resizable window.
+    #[arg(short = 'w', long)]
+    pub window: bool,
+
+    /// Render `--seconds` headless and save the last frame as a PNG.
+    #[arg(long, value_name = "FILE")]
+    pub dump: Option<PathBuf>,
+
+    /// Render FRAMES frames of `--size` offscreen, after a warm-up, and log
+    /// the time per frame.
+    #[arg(long, value_name = "FRAMES")]
+    pub bench: Option<u32>,
+
+    /// The settings.
+    #[arg(short = 'c', long)]
+    pub configure: bool,
+
+    /// List the shipped presets and exit.
+    #[arg(long)]
+    pub list: bool,
+
+    /// The preset (a shipped file's name, any case).
+    #[arg(long, default_value = "Starcrossed")]
+    pub preset: String,
+
+    /// Window, dump or bench size in points, WIDTHxHEIGHT.
+    #[arg(long, default_value = "1280x720", value_parser = parse_size)]
+    pub size: (u32, u32),
+
+    /// With --dump: a desktop of several screens instead of one, each
+    /// WIDTHxHEIGHT+X+Y in points, comma separated.
+    #[arg(long, value_delimiter = ',', value_parser = parse_screen)]
+    pub screens: Option<Vec<(f64, f64, f64, f64)>>,
+
+    /// With --dump and --bench: pixels per point, as on a Retina display (2).
+    #[arg(long, default_value_t = 1.0, value_name = "SCALE")]
+    pub scale: f64,
+
+    /// Points per canvas texel: the simulation's resolution (the particle
+    /// count follows, at upstream's density).
+    #[arg(long, default_value_t = 2.0, value_name = "POINTS")]
+    pub texel: f64,
+
+    /// With --dump: how long to run, in seconds of displayed frames.
+    #[arg(long, default_value_t = 20.0, value_name = "SECS")]
+    pub seconds: f64,
+
+    /// Frames per second.
+    #[arg(long, default_value_t = 30, value_name = "FPS")]
+    pub fps: u32,
+
+    /// Physics sub-steps per frame.
+    #[arg(long, default_value_t = 10)]
+    pub steps: u32,
+
+    /// Motion blur: renders averaged per frame (1 = none).
+    #[arg(long, default_value_t = 1)]
+    pub blur: u32,
+
+    /// What to draw.
+    #[arg(long, value_enum, default_value = "particles")]
+    pub view: ViewArg,
+
+    /// Linear exposure before the tone curve.
+    #[arg(long, default_value_t = Look::default().brightness)]
+    pub brightness: f32,
+
+    /// No bloom.
+    #[arg(long)]
+    pub no_bloom: bool,
+
+    /// Quit after this many seconds (any windowed mode).
+    #[arg(long, value_name = "SECS")]
+    pub exit_after: Option<f64>,
+}
+
+/// `WIDTHxHEIGHT`.
+fn parse_size(s: &str) -> Result<(u32, u32), String> {
+    let (w, h) = s
+        .split_once(['x', 'X'])
+        .ok_or_else(|| format!("expected WIDTHxHEIGHT, got {s}"))?;
+    let w: u32 = w.trim().parse().map_err(|e| format!("bad width: {e}"))?;
+    let h: u32 = h.trim().parse().map_err(|e| format!("bad height: {e}"))?;
+    if w == 0 || h == 0 {
+        return Err("size must be positive".into());
+    }
+    if w > 16_384 || h > 16_384 {
+        return Err("size must be at most 16384x16384".into());
+    }
+    Ok((w, h))
+}
+
+/// `WIDTHxHEIGHT+X+Y` (X and Y may be negative: `+-500`) as
+/// `(x, y, width, height)`.
+fn parse_screen(s: &str) -> Result<(f64, f64, f64, f64), String> {
+    let mut parts = s.trim().split('+');
+    let (w, h) = parse_size(parts.next().unwrap_or_default())?;
+    let mut at = || -> Result<f64, String> {
+        parts
+            .next()
+            .ok_or_else(|| format!("expected WIDTHxHEIGHT+X+Y, got {s}"))?
+            .trim()
+            .parse::<f64>()
+            .map_err(|e| format!("bad position in {s}: {e}"))
+    };
+    let (x, y) = (at()?, at()?);
+    Ok((x, y, f64::from(w), f64::from(h)))
+}
+
+/// Clamp a seconds value from the command line to something `Duration`
+/// accepts: finite, at least 0, at most a day.
+fn secs(v: f64) -> Option<Duration> {
+    v.is_finite()
+        .then(|| Duration::from_secs_f64(v.clamp(0.0, 86_400.0)))
+}
+
+/// Windows passes `/s`, `/c[:hwnd]` or `/p hwnd` (also `/p:hwnd`) to a
+/// `.scr`. Returns the mode if the arguments follow that convention.
+pub fn windows_saver_args(args: &[String]) -> Option<Mode> {
+    let first = args.first()?;
+    if !first.starts_with('/') || first.len() < 2 {
+        return None;
+    }
+    let body = &first[1..];
+    let (flag, inline) = match body.split_once(':') {
+        Some((f, v)) => (f, Some(v)),
+        None => (body, None),
+    };
+    let value = inline.map(str::to_string).or_else(|| args.get(1).cloned());
+    let parse_hwnd = |v: Option<String>| {
+        v.and_then(|v| v.trim().parse::<isize>().ok())
+            .filter(|h| *h != 0)
+    };
+    match flag.to_ascii_lowercase().as_str() {
+        "s" => Some(Mode::Saver),
+        "p" | "l" => parse_hwnd(value).map(Mode::Preview),
+        "c" | "a" => Some(Mode::Configure {
+            parent: parse_hwnd(inline.map(str::to_string)),
+        }),
+        _ => None,
+    }
+}
+
+impl Cli {
+    /// The mode the arguments ask for.
+    pub fn mode(&self) -> Mode {
+        if self.configure {
+            return Mode::Configure { parent: None };
+        }
+        if let Some(frames) = self.bench {
+            return Mode::Bench(frames.max(1));
+        }
+        if let Some(path) = &self.dump {
+            return Mode::Dump { path: path.clone() };
+        }
+        if let Some(n) = self.test {
+            return Mode::Test(n.max(1));
+        }
+        if self.window {
+            return Mode::Window;
+        }
+        Mode::Saver
+    }
+
+    /// How long to run, if limited.
+    pub fn exit_after(&self) -> Option<Duration> {
+        self.exit_after.and_then(secs)
+    }
+
+    /// The look from the options.
+    pub fn look(&self) -> Look {
+        Look {
+            brightness: self.brightness,
+            bloom: !self.no_bloom,
+            motion_blur_samples: self.blur.max(1),
+            ..Look::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn windows_conventions() {
+        assert_eq!(windows_saver_args(&args(&["/s"])), Some(Mode::Saver));
+        assert_eq!(windows_saver_args(&args(&["/S"])), Some(Mode::Saver));
+        assert_eq!(
+            windows_saver_args(&args(&["/c"])),
+            Some(Mode::Configure { parent: None })
+        );
+        assert_eq!(
+            windows_saver_args(&args(&["/c:1234"])),
+            Some(Mode::Configure { parent: Some(1234) })
+        );
+        assert_eq!(
+            windows_saver_args(&args(&["/p", "4242"])),
+            Some(Mode::Preview(4242))
+        );
+        assert_eq!(
+            windows_saver_args(&args(&["/p:4242"])),
+            Some(Mode::Preview(4242))
+        );
+        assert_eq!(windows_saver_args(&args(&["--test", "2"])), None);
+        assert_eq!(windows_saver_args(&args(&["-s", "--steps", "1"])), None);
+        assert_eq!(windows_saver_args(&args(&[])), None);
+    }
+
+    #[test]
+    fn modes_and_sizes() {
+        assert_eq!(Cli::parse_from(["fluoddity-scr"]).mode(), Mode::Saver);
+        assert_eq!(
+            Cli::parse_from(["fluoddity-scr", "--test", "0"]).mode(),
+            Mode::Test(1)
+        );
+        let cli = Cli::parse_from(["fluoddity-scr", "--dump", "x.png", "--size", "320x240"]);
+        assert_eq!(
+            cli.mode(),
+            Mode::Dump {
+                path: "x.png".into()
+            }
+        );
+        assert_eq!(cli.size, (320, 240));
+        assert!(Cli::try_parse_from(["fluoddity-scr", "--size", "0x10"]).is_err());
+        assert_eq!(
+            parse_screen("1920x1080+-1920+-500"),
+            Ok((-1920.0, -500.0, 1920.0, 1080.0))
+        );
+        let cli = Cli::parse_from(["fluoddity-scr", "--blur", "0", "--no-bloom"]);
+        assert_eq!(cli.look().motion_blur_samples, 1);
+        assert!(!cli.look().bloom);
+    }
+}

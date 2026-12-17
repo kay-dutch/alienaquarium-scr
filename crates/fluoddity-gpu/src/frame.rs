@@ -1,30 +1,47 @@
 //! One displayed frame: Fluoddity-Web's `Orchestrator` frame loop, the
-//! part that drives the simulation and a display together.
+//! part that drives the simulation and its displays together.
 
 use fluoddity_core::blur::BlurSchedule;
 use fluoddity_core::display::{Look, View};
 
 use crate::{Display, Simulation};
 
-/// Advance `simulation` by `steps` sub-steps and draw it through `view`
-/// into `target`, with `look`'s motion blur: the display renders after the
-/// sub-steps the blur schedule picks, then bloom and tone-map.
+/// A display and where it shows the frame: its view of the world and the
+/// texture to present into.
+#[derive(Debug)]
+pub struct Screen<'a> {
+    /// The display.
+    pub display: &'a mut Display,
+    /// Its view.
+    pub view: View,
+    /// Its target.
+    pub target: &'a wgpu::TextureView,
+}
+
+/// Advance `simulation` by `steps` sub-steps and draw it on every screen,
+/// with `look`'s motion blur: each display renders after the sub-steps
+/// the blur schedule picks, then blooms and tone-maps into its target.
 pub fn frame(
     encoder: &mut wgpu::CommandEncoder,
     simulation: &mut Simulation,
-    display: &mut Display,
-    view: &View,
+    screens: &mut [Screen<'_>],
     look: &Look,
     steps: u32,
-    target: &wgpu::TextureView,
 ) {
     let schedule = BlurSchedule::new(steps, look.motion_blur_samples);
-    display.begin_frame(view, simulation.config(), schedule.samples);
-    display.clear_accumulator(encoder);
+    for s in screens.iter_mut() {
+        s.display
+            .begin_frame(&s.view, simulation.config(), schedule.samples);
+        s.display.clear_accumulator(encoder);
+    }
     simulation.run_frame(encoder, steps, |encoder, simulation, step| {
         if schedule.samples_after(step) {
-            display.render(encoder, simulation);
+            for s in screens.iter_mut() {
+                s.display.render(encoder, simulation);
+            }
         }
     });
-    display.present(encoder, target, view, look);
+    for s in screens.iter_mut() {
+        s.display.present(encoder, s.target, &s.view, look);
+    }
 }
