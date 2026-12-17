@@ -1,0 +1,6 @@
+# Pins the toolchain so local checks, the Windows machine and CI run the same clippy and
+# rustfmt (new releases add lints). Bump deliberately, with a gates run.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"]

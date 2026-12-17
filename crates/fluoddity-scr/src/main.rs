@@ -71,6 +71,22 @@ fn view_mode(cli: &Cli) -> ViewMode {
     }
 }
 
+/// The 1-minute load average, where the platform has one. Over about 4,
+/// other work skews GPU timings by more than most changes gain.
+fn load_average() -> Option<f64> {
+    #[cfg(unix)]
+    {
+        let mut load = [0f64; 3];
+        // SAFETY: `load` has room for the 1 value asked for.
+        let n = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) };
+        (n == 1).then_some(load[0])
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 /// Wait for the GPU to finish what it was given.
 fn wait(gpu: &Gpu) -> Result<()> {
     gpu.device
@@ -172,9 +188,14 @@ fn dump(cli: &Cli, preset: &Preset, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `--bench`: `frames` frames of one screen of `--size` (at `--scale`)
-/// offscreen, back to back after a warm-up, timed on the wall clock once
-/// the GPU has finished them all.
+/// `--bench`: `--rounds` rounds of `frames` frames of one screen of
+/// `--size` (at `--scale`) offscreen, back to back after a warm-up, each
+/// timed on the wall clock once the GPU has finished them all; logs every
+/// round, then the minimum and the median (a real change moves both).
+///
+/// Whole frames, not per-pass timestamps: on Apple GPUs passes overlap and
+/// each one's time takes in the others'. Stage costs come from differences
+/// (more steps, more blur samples).
 fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
     let desk = desk(cli);
     let r = desk.screens[0];
@@ -184,6 +205,13 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
         (r.h * scale).round().max(1.0) as u32,
     ];
     let look = cli.look();
+    match load_average() {
+        Some(load) if load > 4.0 => {
+            tracing::warn!(load, "the machine is busy: these numbers are noise")
+        }
+        Some(load) => tracing::info!(load, "load average (1 min)"),
+        None => {}
+    }
     let gpu = Gpu::headless()?;
     let mut simulation = Simulation::new(
         &gpu.device,
@@ -197,6 +225,11 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
     display.mode = view_mode(cli);
     let target = Offscreen::new(&gpu, size);
     let view = desk.view(0, size);
+    // At most `IN_FLIGHT` frames queued, as a swap chain allows: with no
+    // limit every frame's buffers stay alive until the end (4 GB at 600
+    // frames on the M1 Pro), which no real run does.
+    const IN_FLIGHT: usize = 2;
+    let mut submitted = std::collections::VecDeque::with_capacity(IN_FLIGHT + 1);
     let mut run = |n: u32| -> Result<()> {
         for _ in 0..n {
             let mut screens = [Screen {
@@ -212,15 +245,34 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
                 &look,
                 cli.steps,
             );
-            gpu.queue.submit([encoder.finish()]);
+            submitted.push_back(gpu.queue.submit([encoder.finish()]));
+            if submitted.len() > IN_FLIGHT
+                && let Some(oldest) = submitted.pop_front()
+            {
+                gpu.device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: Some(oldest),
+                        timeout: None,
+                    })
+                    .map_err(|e| anyhow!("waiting for the GPU: {e}"))?;
+            }
         }
+        submitted.clear();
         wait(&gpu)
     };
     // Warm up (pipelines, the GPU's clocks), and let the world fill in.
     run(60)?;
-    let started = Instant::now();
-    run(frames)?;
-    let per = started.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
+    let mut rounds: Vec<f64> = (0..cli.rounds.max(1))
+        .map(|round| {
+            let started = Instant::now();
+            run(frames)?;
+            let ms = started.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
+            tracing::info!(round, ms_per_frame = format_args!("{ms:.3}"), "bench round");
+            Ok(ms)
+        })
+        .collect::<Result<_>>()?;
+    rounds.sort_by(f64::total_cmp);
+    let (min, median) = (rounds[0], rounds[rounds.len() / 2]);
     tracing::info!(
         preset = preset.name,
         width = size[0],
@@ -231,7 +283,9 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
         blur = look.motion_blur_samples,
         bloom = look.bloom,
         frames,
-        ms_per_frame = format_args!("{per:.3}"),
+        rounds = rounds.len(),
+        min_ms = format_args!("{min:.3}"),
+        median_ms = format_args!("{median:.3}"),
         "bench"
     );
     Ok(())

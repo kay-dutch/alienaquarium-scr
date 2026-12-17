@@ -64,10 +64,15 @@ pub struct Cli {
     #[arg(long, value_name = "FILE")]
     pub dump: Option<PathBuf>,
 
-    /// Render FRAMES frames of `--size` offscreen, after a warm-up, and log
-    /// the time per frame.
+    /// Render `--rounds` rounds of FRAMES frames of `--size` offscreen,
+    /// after a warm-up, and log the time per frame (minimum and median).
     #[arg(long, value_name = "FRAMES")]
     pub bench: Option<u32>,
+
+    /// With --bench: how many timed rounds (the minimum and median are
+    /// reported).
+    #[arg(long, default_value_t = 5, value_name = "N")]
+    pub rounds: u32,
 
     /// The settings.
     #[arg(short = 'c', long)]

@@ -214,22 +214,36 @@ pub struct Display {
     accum_group: wgpu::BindGroup,
     accum_uniforms: wgpu::Buffer,
 
+    /// The sprites' group, for the entity buffer it was built on: rebuilt
+    /// only when a new simulation comes (a display outlives several).
+    particle_group: Option<(wgpu::Buffer, wgpu::BindGroup)>,
+    /// The trail view's groups, one per canvas it has shown (the
+    /// simulation's two; emptied when a new simulation's canvas comes, so
+    /// never more than two).
+    trail_groups: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
+
     bloom_down_pipeline: wgpu::RenderPipeline,
     bloom_up_pipeline: wgpu::RenderPipeline,
-    bloom_layout: wgpu::BindGroupLayout,
     bloom_mips: Vec<(Target, [u32; 2])>,
     bloom_down_uniforms: wgpu::Buffer,
     bloom_up_uniforms: wgpu::Buffer,
     bloom_stride: u64,
+    /// The (threshold, radius) the bloom uniforms hold.
+    bloom_written: Option<(f32, f32)>,
+    /// The downsample groups, `[direct][level]`: level 0 reads the frame
+    /// (the HDR target itself when `direct`, else the accumulator).
+    bloom_down_groups: [Vec<wgpu::BindGroup>; 2],
+    /// The upsample groups, by the level they read.
+    bloom_up_groups: Vec<wgpu::BindGroup>,
 
     assembly_pipeline: wgpu::RenderPipeline,
-    assembly_texture_layout: wgpu::BindGroupLayout,
     assembly_uniform_group: wgpu::BindGroup,
     assembly_uniforms: wgpu::Buffer,
-    /// The bloom's stand-in when bloom is off.
-    dummy_hdr: Target,
-    /// The painted field's stand-in (the overlays never sample it).
-    dummy_field: Target,
+    /// Frame assembly's texture groups, `[direct][bloomed]`.
+    assembly_groups: [[wgpu::BindGroup; 2]; 2],
+    /// The bloom's stand-in when bloom is off, and the painted field's
+    /// (the overlays never sample it); held for the groups above.
+    _dummies: [Target; 2],
 }
 
 impl Display {
@@ -394,7 +408,7 @@ impl Display {
         );
         let align = u64::from(device.limits().min_uniform_buffer_offset_alignment);
         let bloom_stride = (d::BLOOM_UNIFORM_SIZE as u64).div_ceil(align) * align;
-        let bloom_mips = d::bloom_sizes(size[0], size[1])
+        let bloom_mips: Vec<(Target, [u32; 2])> = d::bloom_sizes(size[0], size[1])
             .iter()
             .enumerate()
             .map(|(i, &s)| (target(device, &format!("bloom mip {i}"), s, HDR_FORMAT), s))
@@ -450,18 +464,87 @@ impl Display {
             }],
         });
 
+        let dummy_hdr = target(device, "bloom stand-in", [1, 1], HDR_FORMAT);
+        let dummy_field = target(
+            device,
+            "field stand-in",
+            [1, 1],
+            wgpu::TextureFormat::Rgba16Float,
+        );
+        let bloom_group = |uniforms: &wgpu::Buffer, texture: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bloom"),
+                layout: &bloom_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: uniforms,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(d::BLOOM_UNIFORM_SIZE as u64),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(texture),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&sampler_),
+                    },
+                ],
+            })
+        };
+        // [accumulator, hdr]: the frame's source by `direct`.
+        let sources = [&accum.view, &hdr.view];
+        let bloom_down_groups = sources.map(|source| {
+            (0..BLOOM_LEVELS)
+                .map(|i| {
+                    let src = if i == 0 {
+                        source
+                    } else {
+                        &bloom_mips[i - 1].0.view
+                    };
+                    bloom_group(&bloom_down_uniforms, src)
+                })
+                .collect()
+        });
+        let bloom_up_groups = bloom_mips
+            .iter()
+            .map(|(mip, _)| bloom_group(&bloom_up_uniforms, &mip.view))
+            .collect();
+        let assembly_groups = sources.map(|source| {
+            [&dummy_hdr.view, &bloom_mips[0].0.view].map(|bloom| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("frame assembly textures"),
+                    layout: &assembly_texture_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(source),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(bloom),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&dummy_field.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::Sampler(&sampler_),
+                        },
+                    ],
+                })
+            })
+        });
+
         Display {
             device: device.clone(),
             queue: queue.clone(),
             mode: Mode::Particles,
             size,
-            dummy_hdr: target(device, "bloom stand-in", [1, 1], HDR_FORMAT),
-            dummy_field: target(
-                device,
-                "field stand-in",
-                [1, 1],
-                wgpu::TextureFormat::Rgba16Float,
-            ),
             hdr,
             accum,
             sampler: sampler_,
@@ -477,17 +560,22 @@ impl Display {
             accum_pipeline,
             accum_group,
             accum_uniforms,
+            particle_group: None,
+            trail_groups: Vec::new(),
             bloom_down_pipeline,
             bloom_up_pipeline,
-            bloom_layout,
             bloom_mips,
             bloom_down_uniforms,
             bloom_up_uniforms,
             bloom_stride,
+            bloom_written: None,
+            bloom_down_groups,
+            bloom_up_groups,
             assembly_pipeline,
-            assembly_texture_layout,
             assembly_uniform_group,
             assembly_uniforms,
+            assembly_groups,
+            _dummies: [dummy_hdr, dummy_field],
         }
     }
 
@@ -537,52 +625,73 @@ impl Display {
     pub fn render(&mut self, encoder: &mut wgpu::CommandEncoder, simulation: &Simulation) {
         match self.mode {
             Mode::Particles => {
-                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("cam brush"),
-                    layout: &self.particle_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: self.brush_uniforms.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: simulation.entities().as_entire_binding(),
-                        },
-                    ],
-                });
+                let entities = simulation.entities();
+                if self
+                    .particle_group
+                    .as_ref()
+                    .is_none_or(|(b, _)| b != entities)
+                {
+                    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("cam brush"),
+                        layout: &self.particle_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: self.brush_uniforms.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: entities.as_entire_binding(),
+                            },
+                        ],
+                    });
+                    self.particle_group = Some((entities.clone(), group));
+                }
+                let Some((_, group)) = &self.particle_group else {
+                    return;
+                };
                 draw(
                     encoder,
                     "camera particles",
                     &self.hdr.view,
                     BLACK,
                     &self.particle_pipeline,
-                    &[(&group, &[])],
+                    &[(group, &[])],
                     simulation.entity_count(),
                 );
             }
             Mode::Trail => {
-                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("camera canvas"),
-                    layout: &self.trail_texture_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(simulation.canvas()),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                    ],
-                });
+                let canvas = simulation.canvas();
+                if !self.trail_groups.iter().any(|(v, _)| v == canvas) {
+                    if self.trail_groups.len() >= 2 {
+                        self.trail_groups.clear();
+                    }
+                    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("camera canvas"),
+                        layout: &self.trail_texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(canvas),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                        ],
+                    });
+                    self.trail_groups.push((canvas.clone(), group));
+                }
+                let Some((_, group)) = self.trail_groups.iter().find(|(v, _)| v == canvas) else {
+                    return;
+                };
                 draw(
                     encoder,
                     "camera trail",
                     &self.hdr.view,
                     BLACK,
                     &self.trail_pipeline,
-                    &[(&self.trail_uniform_group, &[]), (&group, &[])],
+                    &[(&self.trail_uniform_group, &[]), (group, &[])],
                     1,
                 );
             }
@@ -612,54 +721,23 @@ impl Display {
         if self.samples_taken == 0 {
             return;
         }
-        let source = if self.direct {
-            &self.hdr.view
-        } else {
-            &self.accum.view
-        };
         let bloomed = look.bloom && look.bloom_intensity > 0.0;
         if bloomed {
-            self.bloom(encoder, source, look);
+            self.bloom(encoder, look);
         }
         self.queue.write_buffer(
             &self.assembly_uniforms,
             0,
             &d::pack_frame_assembly(view, look, bloomed, self.direct),
         );
-        let bloom = if bloomed {
-            &self.bloom_mips[0].0.view
-        } else {
-            &self.dummy_hdr.view
-        };
-        let textures = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("frame assembly textures"),
-            layout: &self.assembly_texture_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(source),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(bloom),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&self.dummy_field.view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let textures = &self.assembly_groups[usize::from(self.direct)][usize::from(bloomed)];
         draw(
             encoder,
             "frame assembly",
             target,
             BLACK,
             &self.assembly_pipeline,
-            &[(&self.assembly_uniform_group, &[]), (&textures, &[])],
+            &[(&self.assembly_uniform_group, &[]), (textures, &[])],
             1,
         );
     }
@@ -667,75 +745,48 @@ impl Display {
     /// The bloom chain (`Bloom.process`): threshold and halve five times,
     /// then tent-upsample back, adding into each larger level. Leaves the
     /// result in the first level.
-    fn bloom(&self, encoder: &mut wgpu::CommandEncoder, source: &wgpu::TextureView, look: &Look) {
+    fn bloom(&mut self, encoder: &mut wgpu::CommandEncoder, look: &Look) {
         let stride = self.bloom_stride as usize;
-        let mut down = vec![0; stride * BLOOM_LEVELS];
-        let mut up = vec![0; stride * BLOOM_LEVELS];
-        for i in 0..BLOOM_LEVELS {
-            let src = if i == 0 {
-                self.size
-            } else {
-                self.bloom_mips[i - 1].1
-            };
-            down[i * stride..i * stride + d::BLOOM_UNIFORM_SIZE]
-                .copy_from_slice(&d::pack_bloom_down(src, look.bloom_threshold, i == 0));
-            up[i * stride..i * stride + d::BLOOM_UNIFORM_SIZE]
-                .copy_from_slice(&d::pack_bloom_up(self.bloom_mips[i].1, look.bloom_radius));
+        let settings = (look.bloom_threshold, look.bloom_radius);
+        if self.bloom_written != Some(settings) {
+            let mut down = vec![0; stride * BLOOM_LEVELS];
+            let mut up = vec![0; stride * BLOOM_LEVELS];
+            for i in 0..BLOOM_LEVELS {
+                let src = if i == 0 {
+                    self.size
+                } else {
+                    self.bloom_mips[i - 1].1
+                };
+                down[i * stride..i * stride + d::BLOOM_UNIFORM_SIZE]
+                    .copy_from_slice(&d::pack_bloom_down(src, look.bloom_threshold, i == 0));
+                up[i * stride..i * stride + d::BLOOM_UNIFORM_SIZE]
+                    .copy_from_slice(&d::pack_bloom_up(self.bloom_mips[i].1, look.bloom_radius));
+            }
+            self.queue.write_buffer(&self.bloom_down_uniforms, 0, &down);
+            self.queue.write_buffer(&self.bloom_up_uniforms, 0, &up);
+            self.bloom_written = Some(settings);
         }
-        self.queue.write_buffer(&self.bloom_down_uniforms, 0, &down);
-        self.queue.write_buffer(&self.bloom_up_uniforms, 0, &up);
-
-        let group = |uniforms: &wgpu::Buffer, texture: &wgpu::TextureView| {
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("bloom"),
-                layout: &self.bloom_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: uniforms,
-                            offset: 0,
-                            size: wgpu::BufferSize::new(d::BLOOM_UNIFORM_SIZE as u64),
-                        }),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(texture),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            })
-        };
-        for i in 0..BLOOM_LEVELS {
-            let src = if i == 0 {
-                source
-            } else {
-                &self.bloom_mips[i - 1].0.view
-            };
-            let g = group(&self.bloom_down_uniforms, src);
+        let down = &self.bloom_down_groups[usize::from(self.direct)];
+        for (i, group) in down.iter().enumerate() {
             draw(
                 encoder,
                 "bloom down",
                 &self.bloom_mips[i].0.view,
                 BLACK,
                 &self.bloom_down_pipeline,
-                &[(&g, &[(i * stride) as u32])],
+                &[(group, &[(i * stride) as u32])],
                 1,
             );
         }
         // `Load`: the upsample adds into what the downsample left there.
         for i in (1..BLOOM_LEVELS).rev() {
-            let g = group(&self.bloom_up_uniforms, &self.bloom_mips[i].0.view);
             draw(
                 encoder,
                 "bloom up",
                 &self.bloom_mips[i - 1].0.view,
                 wgpu::LoadOp::Load,
                 &self.bloom_up_pipeline,
-                &[(&g, &[(i * stride) as u32])],
+                &[(&self.bloom_up_groups[i], &[(i * stride) as u32])],
                 1,
             );
         }
