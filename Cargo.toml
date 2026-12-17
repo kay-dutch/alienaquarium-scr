@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["crates/fluoddity-core", "crates/fluoddity-gpu", "crates/fluoddity-scr"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+# The versions of ../matrixdreams-scr; each crate manifest pulls in only
+# what it uses.
+thiserror = "2"
+anyhow = "1"
+clap = { version = "4.5", features = ["derive"] }
+wgpu = "30"
+naga = "30"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std", "tracing-log"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+print_stdout = "warn"
+
+[profile.release]
+debug = 1
+
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+debug = 0

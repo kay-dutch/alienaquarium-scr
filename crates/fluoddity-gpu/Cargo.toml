@@ -1,0 +1,21 @@
+[package]
+name = "fluoddity-gpu"
+description = "Fluoddity on wgpu: Fluoddity-Web's simulation and display shaders driven from Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fluoddity-core = { path = "../fluoddity-core" }
+wgpu.workspace = true
+pollster.workspace = true
+bytemuck.workspace = true
+anyhow.workspace = true
+image.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+naga = { workspace = true, features = ["wgsl-in", "msl-out", "hlsl-out"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "fluoddity-scr"
+description = "Fluoddity, aphid91's particle life, as a native screensaver for macOS and Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "fluoddity-scr"
+path = "src/main.rs"
+
+[dependencies]
+fluoddity-core = { path = "../fluoddity-core" }
+fluoddity-gpu = { path = "../fluoddity-gpu" }
+wgpu.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
