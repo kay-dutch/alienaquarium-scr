@@ -278,7 +278,7 @@ pub struct Body {
     /// Radius of gyration, in cells.
     pub radius: f32,
     /// Dense knots inside it: connected regions where its 3×3-smoothed
-    /// density reaches twice its smoothed mean (nuclei, organelles).
+    /// density reaches 1.5 times its smoothed mean (nuclei, organelles).
     pub nuclei: u32,
     /// Spread of density inside it: standard deviation over mean (0 for a
     /// uniform blob).
@@ -411,9 +411,9 @@ pub fn segment(d: &Density, enter: u32, stay: u32, min_mass: u32, wrap: bool) ->
             / area as f32;
         let smooth_mean = members.iter().map(|&i| smooth[i] as f32).sum::<f32>() / area as f32;
         // Nuclei: connected regions of the body where the smoothed density
-        // reaches twice its mean (one region per knot, however bumpy its
+        // reaches 1.5 times its mean (one region per knot, however bumpy its
         // top: counting peaks counts the noise on a plateau).
-        let high = |i: usize| smooth[i] as f32 >= 2.0 * smooth_mean;
+        let high = |i: usize| smooth[i] as f32 >= 1.5 * smooth_mean;
         let mut seen = std::collections::HashSet::new();
         let mut nuclei = 0u32;
         for &start in &members {
@@ -550,16 +550,23 @@ pub struct BodyStats {
     pub big: u32,
     /// Mean nuclei of the bodies the taste score counts.
     pub nuclei: f32,
-    /// The taste score, 0 to 1: the largest few bodies, by size, inner
-    /// detail and persistence (see [`Taste`]).
+    /// The single-organism score, 0 to 1: the largest body alone, by its
+    /// share of the world, its knots and persistence (see [`Taste`]).
+    pub organism: f32,
+    /// The taste score, 0 to 1: the better of the zoo (the largest few
+    /// bodies, by size, inner detail and persistence) and the single
+    /// organism (see [`Taste`]).
     pub taste: f32,
 }
 
 /// The owner's taste, as numbers: "the big ones with rich detail", not
-/// small ones in rows. The few largest bodies count, each by its size (up
-/// to [`Taste::full`] of the particles), its inner detail (nuclei and
-/// density variation) and how much it holds together; a single big
-/// organism is welcome.
+/// small ones in rows, and the big single slowly evolving creatures too.
+/// Two ways to score, the better one counts: a zoo (the few largest
+/// bodies, each by its size up to [`Taste::full`] of the particles, its
+/// knots and how much it holds together) and a single organism (the
+/// largest body alone, sized against the whole world up to
+/// [`Taste::giant_full`]). Averaging over a zoo alone held one giant
+/// creature to a sixth of the score.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Taste {
     /// Smallest body counted, as a share of the particles.
@@ -570,6 +577,12 @@ pub struct Taste {
     pub top: usize,
     /// Nuclei counted as fully detailed.
     pub nuclei: f32,
+    /// Smallest single organism, as a share of the particles.
+    pub giant: f32,
+    /// Single organism counted as fully big, as a share of the particles.
+    pub giant_full: f32,
+    /// Knots counted as a fully detailed single organism.
+    pub giant_nuclei: f32,
 }
 
 impl Default for Taste {
@@ -579,6 +592,9 @@ impl Default for Taste {
             full: 0.04,
             top: 6,
             nuclei: 4.0,
+            giant: 0.08,
+            giant_full: 0.25,
+            giant_nuclei: 8.0,
         }
     }
 }
@@ -648,6 +664,19 @@ pub fn body_stats(
         nuclei += body.nuclei as f32;
         counted += 1;
     }
+    // The single organism: the largest body alone, sized against the
+    // whole world (one giant creature, not a sixth of a zoo).
+    let organism = order.first().map_or(0.0, |&i| {
+        let body = &a.bodies[i];
+        let share = body.mass as f32 / total_f;
+        if share < taste_of.giant {
+            return 0.0;
+        }
+        let persistence = tracks.get(i).map_or(0.0, |t| t.persistence);
+        (share / taste_of.giant_full).min(1.0).sqrt()
+            * (0.5 + 0.5 * (body.nuclei as f32 / taste_of.giant_nuclei).min(1.0))
+            * (0.4 + 0.6 * persistence)
+    });
     let monolith = largest as f32 / total_f > 0.5;
     let soup = (bound as f32 / total_f) < 0.1;
     BodyStats {
@@ -670,10 +699,11 @@ pub fn body_stats(
         },
         // Out of the best possible (all `top` bodies full and detailed);
         // a near-empty world (under a twentieth bound) scores nothing.
+        organism,
         taste: if (bound as f32 / total_f) < 0.05 {
             0.0
         } else {
-            taste / taste_of.top as f32
+            (taste / taste_of.top as f32).max(organism)
         },
     }
 }
@@ -951,6 +981,42 @@ mod tests {
         assert_eq!(detail(&vec![0; w * h * 4], w, h), 0.0);
         assert_eq!(band(0.3, 0.05, 0.2, 0.45, 0.65), 1.0);
         assert_eq!(band(0.7, 0.05, 0.2, 0.45, 0.65), 0.0);
+    }
+
+    /// One big organism with many knots scores at least as well as a zoo
+    /// of six medium detailed bodies: the owner's "big single slow
+    /// evolving creatures".
+    #[test]
+    fn a_giant_organism_is_not_a_sixth_of_a_zoo() {
+        let haze: Vec<[f32; 2]> = (0..8_000u32)
+            .map(|i| {
+                let t = i as f32 * 0.754_877_7;
+                [t.fract() * 2.0 - 1.0, (t * 0.569_840_3).fract() * 2.0 - 1.0]
+            })
+            .collect();
+        let with = |bodies: Vec<Vec<[f32; 2]>>| {
+            let mut p = haze.clone();
+            for b in bodies {
+                p.extend(b);
+            }
+            p
+        };
+        let giant = taste_of(&with(vec![
+            body(20_000, [0.0, 0.0], 0.5, 0),
+            body(4_000, [0.0, 0.0], 0.5, 8),
+        ]));
+        let zoo = taste_of(&with(
+            (0..6)
+                .map(|k| {
+                    let a = k as f32 * std::f32::consts::TAU / 6.0;
+                    // Each a few percent of the world, as a zoo's creatures are.
+                    body(600, [0.6 * a.cos(), 0.6 * a.sin()], 0.12, 0)
+                })
+                .collect(),
+        ));
+        assert!(giant.organism > 0.5, "{giant:?}");
+        assert!(giant.taste >= zoo.taste, "{giant:?} vs {zoo:?}");
+        assert_eq!(zoo.organism, 0.0, "{zoo:?}");
     }
 
     #[test]

@@ -38,7 +38,8 @@ pub struct SavedConfig {
 /// A preset: shipped, or read from a file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
-    /// Its menu: "Core" or "Archive" when shipped, "Found" from a file.
+    /// Its menu: "Core" or "Archive" (upstream's), "Found" (the creature
+    /// finder's, shipped or read from a file).
     pub category: String,
     /// Its name (the file's stem).
     pub name: String,
@@ -46,7 +47,8 @@ pub struct Preset {
     pub saved: SavedConfig,
 }
 
-/// Every shipped preset, Core first, then Archive, each by name.
+/// Every shipped preset: Core, Archive (upstream's), then Found (the
+/// creature finder's), each by name.
 ///
 /// # Panics
 /// If a shipped file does not read, which the tests rule out.
@@ -351,8 +353,14 @@ mod tests {
     #[test]
     fn every_shipped_preset_reads() {
         let presets = shipped();
-        assert_eq!(presets.len(), 131);
+        assert_eq!(presets.len(), 160);
         assert_eq!(presets.iter().filter(|p| p.category == "Core").count(), 22);
+        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 29);
+        // Names are unique (they are how presets are chosen).
+        let mut names: Vec<String> = presets.iter().map(|p| p.name.to_lowercase()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), presets.len());
         for p in &presets {
             assert!(!p.saved.configs.is_empty(), "{}", p.name);
             for c in &p.saved.configs {

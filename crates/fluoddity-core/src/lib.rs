@@ -11,6 +11,7 @@ pub mod metrics;
 pub mod pack;
 pub mod preset;
 pub mod search;
+pub mod showcase;
 pub mod sizing;
 pub mod slots;
 

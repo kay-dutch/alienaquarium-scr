@@ -110,30 +110,16 @@ fn survey_options<'a>(cli: &Cli, desk: &'a Desk, last_frame_only: bool) -> surve
     }
 }
 
-/// The parents a search starts from when `--from` is not given: the
-/// owner's taste so far (big organisms with rich detail; the A+ tier).
-const FAVOURITES: &[&str] = &[
-    "Orchids",
-    "Stars",
-    "Stars3",
-    "NegativeSpace",
-    "Cellularity",
-    "Tension",
-    "Ecosystem3",
-    "PetriSpines2",
-    "Flowers2",
-    "Nodules3",
-    "Krill",
-    "Rhombus",
-];
-
 /// `--search`: write `--candidates` new presets into DIR/presets and
 /// survey them into DIR, keeping the last moment's frame of each.
 fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
     use fluoddity_core::search::{Kind, Rng, candidate};
     let names: Vec<String> = match &cli.from {
         Some(names) => names.clone(),
-        None => FAVOURITES.iter().map(|s| (*s).to_owned()).collect(),
+        None => fluoddity_core::showcase::FAVOURITES
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     };
     let parents: Vec<&Preset> = names
         .iter()
@@ -186,6 +172,11 @@ fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
     let chosen: Vec<&Preset> = candidates.iter().collect();
     let desk = desk(cli);
     survey::run(&chosen, &survey_options(cli, &desk, true), dir)
+}
+
+/// A positive, finite number of seconds as a duration (at most a day).
+fn secs(v: f64) -> Option<std::time::Duration> {
+    (v.is_finite() && v > 0.0).then(|| std::time::Duration::from_secs_f64(v.min(86_400.0)))
 }
 
 /// Wait for the GPU to finish what it was given.
@@ -422,10 +413,11 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    let wanted = cli.preset.as_deref().unwrap_or("Starcrossed");
     let index = presets
         .iter()
-        .position(|p| p.name.eq_ignore_ascii_case(&cli.preset))
-        .with_context(|| format!("no preset {:?} (see --list)", cli.preset))?;
+        .position(|p| p.name.eq_ignore_ascii_case(wanted))
+        .with_context(|| format!("no preset {wanted:?} (see --list)"))?;
     match mode {
         Mode::Configure { parent } => {
             // Settings come with the showcase (M5).
@@ -453,10 +445,12 @@ fn main() -> Result<()> {
         }
         Mode::Search { dir } => search(&cli, &presets, &dir),
         mode => {
-            // `--only`: the keys step through just these, in this order,
-            // from the first (or `--preset` when it is one of them).
-            let (presets, index) = match &cli.only {
-                Some(names) => {
+            // What plays: `--only` (these, in this order, from the first or
+            // `--preset` when it is one of them), else `--preset` (that one,
+            // without end), else the showcase (its pool, shuffled).
+            let interval = secs(cli.interval);
+            let (presets, index, interval) = match (&cli.only, &cli.preset) {
+                (Some(names), _) => {
                     let chosen = names
                         .iter()
                         .map(|n| {
@@ -469,11 +463,23 @@ fn main() -> Result<()> {
                         .collect::<Result<Vec<_>>>()?;
                     let at = chosen
                         .iter()
-                        .position(|p| p.name.eq_ignore_ascii_case(&cli.preset))
+                        .position(|p| p.name.eq_ignore_ascii_case(wanted))
                         .unwrap_or(0);
-                    (chosen, at)
+                    (chosen, at, interval)
                 }
-                None => (presets, index),
+                (None, Some(_)) => (vec![presets[index].clone()], 0, None),
+                (None, None) => {
+                    let seed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(1, |d| d.as_nanos() as u64);
+                    let order = fluoddity_core::showcase::shuffled(
+                        fluoddity_core::showcase::pool(&presets),
+                        seed,
+                    );
+                    tracing::info!(presets = order.len(), "showcase");
+                    let playlist = order.iter().map(|&i| presets[i].clone()).collect();
+                    (playlist, 0, interval)
+                }
             };
             app::run(app::Options {
                 mode,
@@ -487,6 +493,8 @@ fn main() -> Result<()> {
                 size: cli.size,
                 preset: index,
                 presets,
+                interval,
+                fade: secs(cli.fade).unwrap_or_default(),
             })
         }
     }

@@ -158,9 +158,19 @@ pub struct Cli {
     #[arg(long)]
     pub list: bool,
 
-    /// The preset (a shipped file's name, any case).
-    #[arg(long, default_value = "Starcrossed")]
-    pub preset: String,
+    /// One preset (a shipped file's name, any case), played without end.
+    /// Without it the window modes play the showcase (`--dump` and
+    /// `--bench` use Starcrossed).
+    #[arg(long)]
+    pub preset: Option<String>,
+
+    /// Seconds each showcase preset plays (giants twice as long).
+    #[arg(long, default_value_t = 180.0, value_name = "SECS")]
+    pub interval: f64,
+
+    /// Seconds of fading through black between showcase presets.
+    #[arg(long, default_value_t = 2.0, value_name = "SECS")]
+    pub fade: f64,
 
     /// Window, dump or bench size in points, WIDTHxHEIGHT.
     #[arg(long, default_value = "1280x720", value_parser = parse_size)]

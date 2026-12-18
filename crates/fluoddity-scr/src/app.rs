@@ -57,6 +57,11 @@ pub struct Options {
     pub exit_after: Option<Duration>,
     /// Size of the single window, in points.
     pub size: (u32, u32),
+    /// How long each preset plays before the next (giants twice as long);
+    /// none: the one preset plays without end.
+    pub interval: Option<Duration>,
+    /// Fading through black between presets.
+    pub fade: Duration,
 }
 
 /// Where a window's screen sits on the desk.
@@ -110,6 +115,9 @@ pub struct App {
     /// Which of `options.presets` runs.
     preset: usize,
     started: Instant,
+    /// When the preset playing started (its slot and its fade count from
+    /// here).
+    slot_started: Instant,
     /// Shared with the pacing thread.
     pace: Arc<Pace>,
     frames: u64,
@@ -488,8 +496,9 @@ impl App {
     fn set_preset(&mut self, index: isize) {
         let n = self.options.presets.len() as isize;
         self.preset = index.rem_euclid(n) as usize;
+        self.slot_started = Instant::now();
         let preset = &self.options.presets[self.preset];
-        tracing::info!(category = preset.category, name = preset.name, "preset");
+        tracing::info!(category = %preset.category, name = %preset.name, "preset");
         if let Some(simulation) = &mut self.simulation {
             simulation.set_preset(&preset.saved.configs[0], preset.saved.world);
         }
@@ -583,7 +592,25 @@ impl App {
         let rects: Vec<Rect> = (0..self.screens.len()).map(|i| self.rect(i)).collect();
         if self.desk.as_ref().is_none_or(|d| d.screens != rects) {
             self.build_world();
+            self.slot_started = Instant::now();
         }
+        // The showcase: the next preset when this one's slot is over, and
+        // the fade through black at both ends.
+        let slot = self
+            .options
+            .interval
+            .map(|base| fluoddity_core::showcase::slot(&self.options.presets[self.preset], base));
+        if self.options.presets.len() > 1
+            && slot.is_some_and(|slot| self.slot_started.elapsed() >= slot)
+        {
+            self.set_preset(self.preset as isize + 1);
+        }
+        let mut look = self.options.look;
+        look.brightness *= fluoddity_core::showcase::fade(
+            self.slot_started.elapsed(),
+            slot.filter(|_| self.options.presets.len() > 1),
+            self.options.fade,
+        );
         let (Some(gpu), Some(desk), Some(simulation)) =
             (&self.gpu, &self.desk, &mut self.simulation)
         else {
@@ -629,7 +656,7 @@ impl App {
             &mut encoder,
             simulation,
             &mut screens,
-            &self.options.look,
+            &look,
             self.options.steps,
         );
         drop(screens);
@@ -1037,6 +1064,7 @@ pub fn run(options: Options) -> Result<()> {
         desk: None,
         simulation: None,
         started: Instant::now(),
+        slot_started: Instant::now(),
         pace,
         frames: 0,
         cursor_origin: None,
