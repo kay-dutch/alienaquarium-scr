@@ -901,6 +901,7 @@ impl Display {
                 bloomed,
                 self.direct,
                 self.capture(),
+                self.size[1],
             ),
         );
         let textures = &self.assembly_groups[usize::from(self.direct)][usize::from(bloomed)];

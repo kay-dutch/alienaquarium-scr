@@ -48,6 +48,15 @@ pub enum PaletteArg {
     Animal,
 }
 
+/// The look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LookArg {
+    /// Upstream's glow.
+    Glow,
+    /// Bodies' edges lit as skins, insides dimmed.
+    Membranes,
+}
+
 /// Where the framing puts the bodies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum FramingArg {
@@ -272,6 +281,11 @@ pub struct Cli {
     #[arg(long)]
     pub no_bloom: bool,
 
+    /// The look: upstream's glow, or membranes (bodies' edges lit as
+    /// skins, insides dimmed).
+    #[arg(long, value_enum, default_value = "glow")]
+    pub look: LookArg,
+
     /// Where grid-start presets place their cohorts.
     #[arg(long, value_enum, default_value = "hex")]
     pub layout: LayoutArg,
@@ -434,6 +448,7 @@ impl Cli {
             brightness: self.brightness,
             bloom: !self.no_bloom,
             motion_blur_samples: self.blur.max(1),
+            membranes: self.look == LookArg::Membranes,
             ..Look::default()
         }
     }

@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/assembler/shaders/frameAssembly.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Unchanged.
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/assembler/shaders/frameAssembly.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (the membranes look).
 // Frame assembly: everything between the finished camera frame and the screen.
 // A port of `assembler/shaders/frame_assembly.frag`.
 //
@@ -42,6 +42,9 @@ struct FrameAssemblyUniforms {
     // `flags.z`, NOT by being non-zero: a zero-length segment is a legitimate
     // preview on the frame the line arms.
     line       : vec4f,
+    // fluoddity-scr: x: the membranes look on   yz: its tap radius, in
+    // source uv   w: unused
+    look       : vec4f,
 }
 
 @group(0) @binding(0) var<uniform> u : FrameAssemblyUniforms;
@@ -149,6 +152,23 @@ fn asinh_f32(x: f32) -> f32 {
     return log(x + sqrt(x * x + 1.0));
 }
 
+// fluoddity-scr: the brightness the screen shows at `source_uv`: the
+// source with its glow, exposed and tone-mapped as `fs_main` does, clamped
+// to what the 8-bit present keeps (for the membranes look's edges).
+fn finished_brightness(source_uv: vec2f) -> f32 {
+    var c = textureSampleLevel(source, tex_sampler, source_uv, 0.0).rgb;
+    if (u.tone.x > 0.0) {
+        let bloom_uv = vec2f(source_uv.x, 1.0 - source_uv.y);
+        c += textureSampleLevel(bloom_tex, tex_sampler, bloom_uv, 0.0).rgb * u.tone.x;
+    }
+    c *= u.tone.y;
+    let len = length(c);
+    if (len > 0.0) {
+        c *= asinh_f32(len * u.tone.z) / (len * u.tone.z);
+    }
+    return dot(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 3.0));
+}
+
 @fragment
 fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     // THE CAPTURE REMAP, and it is the first thing that happens because
@@ -176,6 +196,7 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     // orientation, and in the HDR target that same content sits at 1 - y.
     let source_uv = select(uv, vec2f(uv.x, 1.0 - uv.y), source_flipped());
     var color = textureSampleLevel(source, tex_sampler, source_uv, 0.0).rgb;
+
 
     // -- bloom, added in linear space where adding light is meaningful --
     // The intensity carries the on/off switch (assembler.py:102-109): at zero
@@ -218,6 +239,24 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     let len = length(color);
     if (len > 0.0) {
         color *= asinh_f32(len * softness) / (len * softness);
+    }
+
+    // fluoddity-scr: the membranes look. A body's edges are lit as its
+    // skin and its inside dimmed, translucent. Four taps of the finished
+    // brightness (glow, exposure and tone included, clamped as the screen
+    // will) a few pixels round give a smoothed gradient and the local level;
+    // an edge's strength is the gradient over the level, the same on a
+    // bright body and a dim one.
+    if (u.look.x > 0.0) {
+        let dx = vec2f(u.look.y, 0.0);
+        let dy = vec2f(0.0, u.look.z);
+        let left = finished_brightness(source_uv - dx);
+        let right = finished_brightness(source_uv + dx);
+        let above = finished_brightness(source_uv - dy);
+        let below = finished_brightness(source_uv + dy);
+        let level = (left + right + above + below) * 0.25;
+        let rim = clamp(length(vec2f(right - left, below - above)) / (level + 0.02) * 0.8, 0.0, 1.5);
+        color = color * 0.35 + color * rim * 1.1;
     }
 
     // ------------------------------------------------------------------

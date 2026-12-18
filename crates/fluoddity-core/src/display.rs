@@ -17,7 +17,7 @@ pub const ACCUMULATE_UNIFORM_SIZE: usize = 16;
 /// Bytes in the bloom passes' uniforms.
 pub const BLOOM_UNIFORM_SIZE: usize = 16;
 /// Bytes in `FrameAssemblyUniforms`.
-pub const FRAME_ASSEMBLY_UNIFORM_SIZE: usize = 128;
+pub const FRAME_ASSEMBLY_UNIFORM_SIZE: usize = 144;
 /// Levels in the bloom chain (`bloomChain.ts::MIP_LEVELS`).
 pub const BLOOM_LEVELS: usize = 5;
 
@@ -43,6 +43,9 @@ pub struct Look {
     pub bloom_intensity: f32,
     /// Bloom spread.
     pub bloom_radius: f32,
+    /// Ours: the membranes look (bodies' edges lit as skins, insides
+    /// dimmed); off, upstream's glow.
+    pub membranes: bool,
 }
 
 impl Default for Look {
@@ -56,6 +59,7 @@ impl Default for Look {
             bloom_threshold: 0.2,
             bloom_intensity: 0.1,
             bloom_radius: 1.0,
+            membranes: false,
         }
     }
 }
@@ -281,6 +285,7 @@ pub fn pack_frame_assembly(
     bloomed: bool,
     direct: bool,
     capture: [f32; 4],
+    output_height: u32,
 ) -> [u8; FRAME_ASSEMBLY_UNIFORM_SIZE] {
     let mut bytes = [0; FRAME_ASSEMBLY_UNIFORM_SIZE];
     let mut f = Floats(&mut bytes);
@@ -294,6 +299,14 @@ pub fn pack_frame_assembly(
     // the inner part of a picture drawn with a margin.
     for (i, v) in capture.iter().enumerate() {
         f.f(24 + i, *v);
+    }
+    // Ours: the membranes look, its taps a few pixels apart (2.5 at 540
+    // tall, as the look was chosen), in the source's uv.
+    if look.membranes {
+        let px = 2.5 * f64::from(output_height) / 540.0;
+        f.f(32, 1.0);
+        f.f(33, (px / f64::from(view.window[0].max(1))) as f32);
+        f.f(34, (px / f64::from(view.window[1].max(1))) as f32);
     }
     bytes
 }
@@ -499,6 +512,7 @@ mod tests {
             true,
             true,
             IDENTITY_CAPTURE,
+            540,
         ));
         assert_eq!(a[..8], head);
         assert_eq!(a[8..12], [0.1, 2.0, 2.5, 0.0]);
@@ -510,8 +524,25 @@ mod tests {
             false,
             false,
             [0.9, 0.8, 0.05, 0.1],
+            540,
         ));
         assert_eq!([a[8], a[19]], [0.0, 0.0]);
         assert_eq!(a[24..28], [0.9, 0.8, 0.05, 0.1]);
+        assert_eq!(a[32..36], [0.0; 4], "the glow: no membranes");
+        let skins = Look {
+            membranes: true,
+            ..look
+        };
+        let a = floats(&pack_frame_assembly(
+            &view,
+            &skins,
+            true,
+            false,
+            IDENTITY_CAPTURE,
+            540,
+        ));
+        // 2.5 px at 540 tall, in the 800x600 source's uv.
+        assert_eq!(a[32], 1.0);
+        assert!((a[33] - 2.5 / 800.0).abs() < 1e-7 && (a[34] - 2.5 / 600.0).abs() < 1e-7);
     }
 }
