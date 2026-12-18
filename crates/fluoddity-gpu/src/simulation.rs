@@ -55,8 +55,16 @@ pub struct Simulation {
     entity_count: u32,
     /// √(world size), which scales every distance and force.
     sqrt_world_size: f64,
-    /// The population (the preset's first config).
+    /// The population (the preset's first config); with several species,
+    /// the first's.
     config: SimulationConfig,
+    /// The world's species and the copies of each cohort's slot each gets
+    /// (`slots::world_slots`); one, with one copy, for a preset.
+    species: Vec<(SimulationConfig, usize)>,
+    /// The slots uploaded, before the bake (the display colours by them).
+    slots: Vec<SimulationConfig>,
+    /// Each slot's cohort within its species, for the bake.
+    cohort_of: wgpu::Buffer,
     /// The world settings.
     world: WorldSettings,
     /// How grid starts are laid out.
@@ -376,7 +384,7 @@ impl Simulation {
         // The rule bake.
         let rules_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cohort rules"),
-            entries: &[storage(0, compute, false)],
+            entries: &[storage(0, compute, false), storage(1, compute, true)],
         });
         let module = shader(device, "cohortRules", shaders::COHORT_RULES);
         let rules_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -450,6 +458,7 @@ impl Simulation {
 
         // One placeholder home; `upload_configs` writes the real table.
         let homes = homes_buffer(device, 1);
+        let cohort_of = cohort_buffer(device, slots.len());
         let (entity_state, canvas_state, rules_group) = state_groups(
             device,
             [&entity_state_layout, &canvas_uniform_layout, &rules_layout],
@@ -461,6 +470,7 @@ impl Simulation {
                 &splat,
                 &canvas_uniforms,
                 &homes,
+                &cohort_of,
             ],
         );
         let mut simulation = Simulation {
@@ -470,6 +480,9 @@ impl Simulation {
             entity_count,
             sqrt_world_size,
             config: config.clone(),
+            species: vec![(config.clone(), 1)],
+            slots: slots.clone(),
+            cohort_of,
             world,
             layout: Layout::default(),
             homes,
@@ -507,10 +520,29 @@ impl Simulation {
 
     /// Run `config` in `world` from now on, and reset.
     pub fn set_preset(&mut self, config: &SimulationConfig, world: WorldSettings) {
-        self.config = config.clone();
+        self.set_species(&[(config.clone(), 1)], world);
+    }
+
+    /// Run several species in `world` from now on, and reset: each a
+    /// config and the copies of its cohorts' slots it fills (its share of
+    /// the particles; `slots::even_copies`). The first leads: it is
+    /// [`Simulation::config`].
+    ///
+    /// # Panics
+    /// With no species.
+    pub fn set_species(&mut self, species: &[(SimulationConfig, usize)], world: WorldSettings) {
+        assert!(!species.is_empty(), "a world needs a species");
+        self.config = species[0].0.clone();
+        self.species = species.to_vec();
         self.world = world;
         self.upload_configs();
         self.reset();
+    }
+
+    /// The slots of the config buffer, before the bake: one per cohort
+    /// (and copy) of each species.
+    pub fn slots(&self) -> &[SimulationConfig] {
+        &self.slots
     }
 
     /// Lay grid starts out as `layout` from the next reset (fences follow
@@ -659,8 +691,11 @@ impl Simulation {
     /// Write the slots and schedule the bake (`uploadConfigs`): the only
     /// writer of the config buffer.
     fn upload_configs(&mut self) {
-        let slots = config_slots(&self.config);
+        let species: Vec<(&SimulationConfig, usize)> =
+            self.species.iter().map(|(c, n)| (c, *n)).collect();
+        let (slots, cohort_of) = fluoddity_core::slots::world_slots(&species);
         let bytes = pack::pack_configs(&slots);
+        let mut rebuild = false;
         if bytes.len() as u64 != self.configs.size() {
             self.configs = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("configs"),
@@ -668,11 +703,21 @@ impl Simulation {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
+            rebuild = true;
+        }
+        if (cohort_of.len() * 4) as u64 != self.cohort_of.size() {
+            self.cohort_of = cohort_buffer(&self.device, cohort_of.len());
+            rebuild = true;
+        }
+        if rebuild {
             self.rebuild_state_groups();
         }
         self.slot_count = slots.len() as u32;
         // Lands before the next submit's passes, as upstream's writeBuffer.
         self.queue.write_buffer(&self.configs, 0, &bytes);
+        let cohorts: Vec<u8> = cohort_of.iter().flat_map(|c| c.to_le_bytes()).collect();
+        self.queue.write_buffer(&self.cohort_of, 0, &cohorts);
+        self.slots = slots;
         self.rules_dirty = true;
         self.upload_homes();
     }
@@ -681,7 +726,7 @@ impl Simulation {
     /// and this world (one entry, unused, under the grid).
     fn upload_homes(&mut self) {
         let comb = fluoddity_core::layout::honeycomb(
-            fluoddity_core::slots::cohort_slot_count(&self.config),
+            self.slot_count as usize,
             fluoddity_core::sizing::world_half_extent(self.canvas_size).map(|e| e as f32),
         );
         self.fence_radius = comb.spacing / 2.0;
@@ -749,6 +794,7 @@ impl Simulation {
                 &self.splat,
                 &self.canvas_uniforms,
                 &self.homes,
+                &self.cohort_of,
             ],
         );
     }
@@ -804,6 +850,16 @@ impl Simulation {
     }
 }
 
+/// A storage buffer for `count` slots' cohorts (one float each).
+fn cohort_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cohort of each slot"),
+        size: (count.max(1) * 4) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 /// A storage buffer for `count` homes (two floats each).
 fn homes_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
@@ -826,7 +882,7 @@ fn uniform_buffer(device: &wgpu::Device, label: &str, stride: u64, slots: u32) -
 
 /// The entity update's, the canvas pass's and the bake's state groups,
 /// from their layouts and [entities, configs, entity uniforms, free list,
-/// splat, canvas uniforms].
+/// splat, canvas uniforms, homes, cohort of each slot].
 fn state_groups(
     device: &wgpu::Device,
     [entity_layout, canvas_layout, rules_layout]: [&wgpu::BindGroupLayout; 3],
@@ -838,7 +894,8 @@ fn state_groups(
         splat,
         canvas_uniforms,
         homes,
-    ]: [&wgpu::Buffer; 7],
+        cohort_of,
+    ]: [&wgpu::Buffer; 8],
 ) -> (wgpu::BindGroup, wgpu::BindGroup, wgpu::BindGroup) {
     fn whole(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
         wgpu::BindGroupEntry {
@@ -879,7 +936,7 @@ fn state_groups(
     let rules = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("cohort rules"),
         layout: rules_layout,
-        entries: &[whole(0, configs)],
+        entries: &[whole(0, configs), whole(1, cohort_of)],
     });
     (entity, canvas, rules)
 }

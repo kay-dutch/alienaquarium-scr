@@ -55,6 +55,8 @@ pub struct Options<'a> {
     /// Palettes of this kind, the n-th preset's from this seed plus n;
     /// none: the rainbow.
     pub palette: Option<(Kind, u64)>,
+    /// Other species in every preset's world.
+    pub with: &'a [&'a Preset],
 }
 
 /// The positions' density and segmentation at one sample.
@@ -114,7 +116,10 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
     let started = Instant::now();
     for (n, preset) in presets.iter().enumerate() {
         let t0 = Instant::now();
-        simulation.set_preset(&preset.saved.configs[0], preset.saved.world);
+        simulation.set_species(
+            &fluoddity_core::ecosystem::species(preset, options.with),
+            preset.saved.world,
+        );
         display.palette = options
             .palette
             .map(|(kind, seed)| Palette::draw(kind, seed.wrapping_add(n as u64)));

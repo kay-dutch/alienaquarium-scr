@@ -152,9 +152,12 @@ pub fn pack_camera_view(view: &View) -> [u8; CAMERA_VIEW_UNIFORM_SIZE] {
 /// fills them): colour by cohort or by the rule's output, nothing
 /// highlighted, every swatch the config's hue coefficients
 /// (`Orchestrator.appearanceFor`); and our `palette` (none: the HSV wheel).
+/// Ours: with `slots` (a world of several species), swatch i takes slot
+/// i's coefficients, the last slot's past the end; empty: all `config`'s.
 pub fn pack_cam_brush(
     view: &View,
     config: &SimulationConfig,
+    slots: &[SimulationConfig],
     palette: Option<&crate::palette::Palette>,
 ) -> Vec<u8> {
     let mut bytes = vec![0; CAM_BRUSH_UNIFORM_SIZE];
@@ -169,8 +172,9 @@ pub fn pack_cam_brush(
     f.f(13, -1.0);
     for i in 0..SWATCH_COUNT {
         let base = 16 + i * 4;
-        f.f(base + 2, config.color_sensitivity as f32);
-        f.f(base + 3, config.color_offset as f32);
+        let slot = slots.get(i).or(slots.last()).unwrap_or(config);
+        f.f(base + 2, slot.color_sensitivity as f32);
+        f.f(base + 3, slot.color_offset as f32);
     }
     if let Some(palette) = palette {
         let stops = &palette.stops[..palette.stops.len().min(crate::palette::MAX_STOPS)];
@@ -373,14 +377,14 @@ mod tests {
         config.color_by_cohort = true;
         config.color_sensitivity = 0.25;
         config.color_offset = 0.5;
-        let b = pack_cam_brush(&view, &config, None);
-        let sb = pack_cam_brush(&shifted, &config, None);
+        let b = pack_cam_brush(&view, &config, &[], None);
+        let sb = pack_cam_brush(&shifted, &config, &[], None);
         assert_eq!(floats(&sb)[10..12], [0.5, -0.25]);
         assert_eq!(floats(&b)[10..12], [0.0, 0.0]);
         assert_eq!(b.len(), CAM_BRUSH_UNIFORM_SIZE);
         assert_eq!(b[56..60], 0i32.to_le_bytes(), "no palette: the wheel");
         let palette = crate::palette::Palette::random(3);
-        let p = pack_cam_brush(&view, &config, Some(&palette));
+        let p = pack_cam_brush(&view, &config, &[], Some(&palette));
         assert_eq!(p[56..60], (palette.stops.len() as i32).to_le_bytes());
         let pf = floats(&p);
         assert_eq!(pf[15], palette.edge);
@@ -396,6 +400,18 @@ mod tests {
         assert_eq!(i32::from_le_bytes(b[48..52].try_into().unwrap()), 1);
         assert_eq!(f[13], -1.0);
         assert_eq!(f[16..20], [0.0, 0.0, 0.25, 0.5]);
+        // Several species: each swatch its slot's, the last one's past the end.
+        let other = SimulationConfig {
+            color_offset: 0.75,
+            ..config.clone()
+        };
+        let m = floats(&pack_cam_brush(
+            &view,
+            &config,
+            &[config.clone(), other],
+            None,
+        ));
+        assert_eq!([m[19], m[23], m[16 + 39 * 4 + 3]], [0.5, 0.75, 0.75]);
         assert_eq!(f[172..176], [0.0, 0.0, 0.25, 0.5], "the last swatch");
 
         assert_eq!(floats(&pack_accumulate(4))[0], 0.25);

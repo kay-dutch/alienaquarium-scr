@@ -73,6 +73,8 @@ pub struct Options {
     /// Shift wrapping worlds to put their bodies on the thirds, preferring
     /// this mood; none: no framing.
     pub framing: Option<Mood>,
+    /// Other species in every preset's world.
+    pub with: Vec<Preset>,
 }
 
 /// Where a window's screen sits on the desk.
@@ -248,6 +250,12 @@ impl App {
     }
 
     /// The preset running.
+    /// The species of `preset`'s world: it, and the `--with` ones.
+    fn species(&self, preset: &Preset) -> Vec<(fluoddity_core::config::SimulationConfig, usize)> {
+        let with: Vec<&Preset> = self.options.with.iter().collect();
+        fluoddity_core::ecosystem::species(preset, &with)
+    }
+
     fn current(&self) -> &Preset {
         &self.options.presets[self.preset]
     }
@@ -425,6 +433,9 @@ impl App {
             desk.entities,
         );
         simulation.set_layout(self.options.layout);
+        if !self.options.with.is_empty() {
+            simulation.set_species(&self.species(preset), preset.saved.world);
+        }
         tracing::info!(
             screens = ?desk.screens,
             bounds = ?desk.bounds,
@@ -522,8 +533,9 @@ impl App {
         self.slot_started = Instant::now();
         let preset = &self.options.presets[self.preset];
         tracing::info!(category = %preset.category, name = %preset.name, "preset");
+        let species = self.species(preset);
         if let Some(simulation) = &mut self.simulation {
-            simulation.set_preset(&preset.saved.configs[0], preset.saved.world);
+            simulation.set_species(&species, preset.saved.world);
         }
         if let Some(framing) = &mut self.framing {
             framing.reset(preset.saved.world.boundary == Boundary::Wrap);

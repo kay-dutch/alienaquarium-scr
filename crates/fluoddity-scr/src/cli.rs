@@ -170,6 +170,11 @@ pub struct Cli {
     )]
     pub at: Vec<f64>,
 
+    /// Other species to put in each preset's world (names, any case):
+    /// they share it, the preset's world settings lead.
+    #[arg(long, value_delimiter = ',', value_name = "NAME,...")]
+    pub with: Option<Vec<String>>,
+
     /// Only these presets (names, any case): with --survey, the ones
     /// measured; in the window modes, the ones the keys step through.
     #[arg(long, value_delimiter = ',', value_name = "NAME,...")]

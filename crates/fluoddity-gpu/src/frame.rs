@@ -30,8 +30,12 @@ pub fn frame(
 ) {
     let schedule = BlurSchedule::new(steps, look.motion_blur_samples);
     for s in screens.iter_mut() {
-        s.display
-            .begin_frame(&s.view, simulation.config(), schedule.samples);
+        s.display.begin_frame(
+            &s.view,
+            simulation.config(),
+            simulation.slots(),
+            schedule.samples,
+        );
         s.display.clear_accumulator(encoder);
     }
     simulation.run_frame(encoder, steps, |encoder, simulation, step| {

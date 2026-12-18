@@ -589,8 +589,15 @@ impl Display {
     }
 
     /// Start a frame of `samples` renders of `config`'s particles through
-    /// `view` (`beginFrame`).
-    pub fn begin_frame(&mut self, view: &View, config: &SimulationConfig, samples: u32) {
+    /// `view` (`beginFrame`), each slot coloured as `slots` says (several
+    /// species; empty: all as `config`).
+    pub fn begin_frame(
+        &mut self,
+        view: &View,
+        config: &SimulationConfig,
+        slots: &[SimulationConfig],
+        samples: u32,
+    ) {
         self.samples_taken = 0;
         self.direct = samples <= 1;
         self.queue
@@ -598,7 +605,7 @@ impl Display {
         self.queue.write_buffer(
             &self.brush_uniforms,
             0,
-            &d::pack_cam_brush(view, config, self.palette.as_ref()),
+            &d::pack_cam_brush(view, config, slots, self.palette.as_ref()),
         );
         self.queue
             .write_buffer(&self.accum_uniforms, 0, &d::pack_accumulate(samples));

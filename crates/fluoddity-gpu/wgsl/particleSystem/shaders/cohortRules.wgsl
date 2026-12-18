@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/cohortRules.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Unchanged.
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/cohortRules.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (species).
 // ============================================================================
 // cohortRules.wgsl -- bake each config slot's cohort mutation into its rule.
 //
@@ -23,6 +23,11 @@
 #include "rule.wgsl"
 
 @group(0) @binding(0) var<storage, read_write> configs : array<ConfigData>;
+// fluoddity-scr: each slot's cohort within its species (`slots.rs`
+// `world_slots`): the slot index itself for one species, which is upstream's
+// studio layout; with several, a species' cohorts count from 0 again, and
+// copies of a cohort share its number (and so its rule).
+@group(0) @binding(1) var<storage, read> cohort_of : array<f32>;
 
 // Studio: slot i is cohort i. Sand: every slot is cohort 0 of its own config.
 // Must match the same-named constant entityUpdate.wgsl is built with; both are
@@ -33,7 +38,7 @@ override CONFIG_PER_COHORT: bool = false;
 fn main(@builtin(global_invocation_id) gid: vec3u) {
     let slot = gid.x;
     if (slot >= arrayLength(&configs)) { return; }
-    let cohort = select(0.0, f32(slot), CONFIG_PER_COHORT);
+    let cohort = select(0.0, cohort_of[slot], CONFIG_PER_COHORT);
     let config = configs[slot];
     configs[slot].rule = derive_entity_rule(config.rule, cohort, config);
 }

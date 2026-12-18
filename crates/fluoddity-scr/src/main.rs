@@ -17,6 +17,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use fluoddity_core::desk::{Desk, Rect};
+use fluoddity_core::ecosystem;
 use fluoddity_core::framing::Mood;
 use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
@@ -124,7 +125,12 @@ fn load_average() -> Option<f64> {
 }
 
 /// The survey's options from the command line.
-fn survey_options<'a>(cli: &Cli, desk: &'a Desk, last_frame_only: bool) -> survey::Options<'a> {
+fn survey_options<'a>(
+    cli: &Cli,
+    desk: &'a Desk,
+    with: &'a [&'a Preset],
+    last_frame_only: bool,
+) -> survey::Options<'a> {
     let scale = cli.scale.clamp(0.25, 8.0);
     let r = desk.screens[0];
     let pixels = [
@@ -143,6 +149,7 @@ fn survey_options<'a>(cli: &Cli, desk: &'a Desk, last_frame_only: bool) -> surve
         look: cli.look(),
         last_frame_only,
         palette: palette_choice(cli),
+        with,
     }
 }
 
@@ -207,7 +214,7 @@ fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
     );
     let chosen: Vec<&Preset> = candidates.iter().collect();
     let desk = desk(cli);
-    survey::run(&chosen, &survey_options(cli, &desk, true), dir)
+    survey::run(&chosen, &survey_options(cli, &desk, &[], true), dir)
 }
 
 /// A positive, finite number of seconds as a duration (at most a day).
@@ -226,7 +233,7 @@ fn wait(gpu: &Gpu) -> Result<()> {
 /// `--dump`: run `--seconds` of the preset headless over one screen of
 /// `--size` or the desktop of `--screens` (one simulation, each screen
 /// drawn where it sits), and save the last frame.
-fn dump(cli: &Cli, preset: &Preset, path: &Path) -> Result<()> {
+fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()> {
     let scale = cli.scale.clamp(0.25, 8.0);
     let desk = desk(cli);
     let px = |v: f64| (v * scale).round() as i64;
@@ -254,6 +261,9 @@ fn dump(cli: &Cli, preset: &Preset, path: &Path) -> Result<()> {
         desk.entities,
     );
     simulation.set_layout(cli.layout.into());
+    if !with.is_empty() {
+        simulation.set_species(&ecosystem::species(preset, with), preset.saved.world);
+    }
     let mut outputs: Vec<(Display, Offscreen, [u32; 2], [usize; 2])> = desk
         .screens
         .iter()
@@ -472,6 +482,17 @@ fn main() -> Result<()> {
         .iter()
         .position(|p| p.name.eq_ignore_ascii_case(wanted))
         .with_context(|| format!("no preset {wanted:?} (see --list)"))?;
+    let with: Vec<&Preset> = cli
+        .with
+        .iter()
+        .flatten()
+        .map(|n| {
+            presets
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(n))
+                .with_context(|| format!("no preset {n:?} (see --list)"))
+        })
+        .collect::<Result<_>>()?;
     match mode {
         Mode::Configure { parent } => {
             // Settings come with the showcase (M5).
@@ -479,7 +500,7 @@ fn main() -> Result<()> {
             tracing::info!("no settings yet");
             Ok(())
         }
-        Mode::Dump { path } => dump(&cli, &presets[index], &path),
+        Mode::Dump { path } => dump(&cli, &presets[index], &with, &path),
         Mode::Bench(frames) => bench(&cli, &presets[index], frames),
         Mode::Survey { dir } => {
             let chosen: Vec<&Preset> = match &cli.only {
@@ -495,7 +516,7 @@ fn main() -> Result<()> {
                 None => presets.iter().collect(),
             };
             let desk = desk(&cli);
-            survey::run(&chosen, &survey_options(&cli, &desk, false), &dir)
+            survey::run(&chosen, &survey_options(&cli, &desk, &with, false), &dir)
         }
         Mode::Search { dir } => search(&cli, &presets, &dir),
         mode => {
@@ -548,6 +569,7 @@ fn main() -> Result<()> {
                 fade: secs(cli.fade).unwrap_or_default(),
                 palette: palette_choice(&cli),
                 framing: framing_mood(&cli),
+                with: with.iter().map(|p| (*p).clone()).collect(),
             })
         }
     }
