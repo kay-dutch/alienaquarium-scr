@@ -353,9 +353,9 @@ mod tests {
     #[test]
     fn every_shipped_preset_reads() {
         let presets = shipped();
-        assert_eq!(presets.len(), 167);
+        assert_eq!(presets.len(), 176);
         assert_eq!(presets.iter().filter(|p| p.category == "Core").count(), 22);
-        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 36);
+        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 45);
         // Names are unique (they are how presets are chosen).
         let mut names: Vec<String> = presets.iter().map(|p| p.name.to_lowercase()).collect();
         names.sort();

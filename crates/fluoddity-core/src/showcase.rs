@@ -56,10 +56,11 @@ pub const STRONG: &[&str] = &[
     "Dumbells",
 ];
 
-/// Big single organisms that evolve slowly (upstream's; scored as
+/// Big single organisms that evolve slowly: upstream's (scored as
 /// organisms: NegativeSpace 0.81, Burbles 0.94, Blanket 0.95, Barcode
-/// 0.98). The owner asked for them by name ("big single slow evolving
-/// creatures"); they get longer slots ([`slot`]).
+/// 0.98), then the finder's (Found: Caterpillars and the giants search,
+/// all 0.8 or more). The owner asked for them by name ("big single slow
+/// evolving creatures"); they get longer slots ([`slot`]).
 pub const GIANTS: &[&str] = &[
     "NegativeSpace",
     "Cellularity",
@@ -74,6 +75,16 @@ pub const GIANTS: &[&str] = &[
     "Brittlestar",
     "Viscous",
     "Dumbells",
+    "Caterpillars",
+    "Chambers",
+    "Membranes",
+    "Knitwork",
+    "Mycelium",
+    "Reef",
+    "Trefoil",
+    "Kelp",
+    "Ribbon",
+    "Anemone",
 ];
 
 /// The showcase pool among `presets`: every Found preset, then the
@@ -140,12 +151,18 @@ mod tests {
         let presets = crate::preset::shipped();
         let pool = pool(&presets);
         let found = presets.iter().filter(|p| p.category == "Found").count();
-        // The lists overlap (a favourite can be a giant): count distinct.
+        // The lists overlap (a favourite can be a giant, a giant can be a
+        // find): count distinct, not Found.
         let mut named: Vec<&str> = FAVOURITES
             .iter()
             .chain(STRONG)
             .chain(GIANTS)
             .copied()
+            .filter(|n| {
+                presets
+                    .iter()
+                    .any(|p| p.name == *n && p.category != "Found")
+            })
             .collect();
         named.sort_unstable();
         named.dedup();
