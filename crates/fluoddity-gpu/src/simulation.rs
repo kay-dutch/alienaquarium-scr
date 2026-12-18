@@ -529,6 +529,49 @@ impl Simulation {
         &self.entities
     }
 
+    /// Every particle's position (world units), read back from the GPU:
+    /// waits for the work submitted so far. For measuring, not for frames.
+    pub fn read_positions(&self) -> anyhow::Result<Vec<[f32; 2]>> {
+        let size = self.entities.size();
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("positions readback"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&self.entities, 0, &staging, 0, size);
+        self.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| anyhow::anyhow!("waiting for the GPU: {e}"))?;
+        rx.recv()
+            .map_err(|_| anyhow::anyhow!("map callback never ran"))?
+            .map_err(|e| anyhow::anyhow!("mapping the entities: {e}"))?;
+        let positions = {
+            let data = staging
+                .slice(..)
+                .get_mapped_range()
+                .map_err(|e| anyhow::anyhow!("reading the entities: {e}"))?;
+            // An entity is pos_vel then misc, 8 floats: the position is the
+            // first two.
+            data.as_chunks::<{ pack::ENTITY_SIZE }>()
+                .0
+                .iter()
+                .map(|e| {
+                    let f = |i: usize| f32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]);
+                    [f(0), f(4)]
+                })
+                .collect()
+        };
+        staging.unmap();
+        Ok(positions)
+    }
+
     /// The front canvas: the trails after the last sub-step.
     pub fn canvas(&self) -> &wgpu::TextureView {
         &self.canvases[self.front].view

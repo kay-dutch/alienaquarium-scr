@@ -8,6 +8,7 @@ mod cli;
 mod power;
 mod present;
 mod priority;
+mod survey;
 
 use std::path::Path;
 use std::time::Instant;
@@ -327,6 +328,41 @@ fn main() -> Result<()> {
         }
         Mode::Dump { path } => dump(&cli, &presets[index], &path),
         Mode::Bench(frames) => bench(&cli, &presets[index], frames),
+        Mode::Survey { dir } => {
+            let chosen: Vec<&Preset> = match &cli.only {
+                Some(names) => names
+                    .iter()
+                    .map(|n| {
+                        presets
+                            .iter()
+                            .find(|p| p.name.eq_ignore_ascii_case(n))
+                            .with_context(|| format!("no preset {n:?} (see --list)"))
+                    })
+                    .collect::<Result<_>>()?,
+                None => presets.iter().collect(),
+            };
+            let desk = desk(&cli);
+            let scale = cli.scale.clamp(0.25, 8.0);
+            let r = desk.screens[0];
+            let pixels = [
+                (r.w * scale).round().max(1.0) as u32,
+                (r.h * scale).round().max(1.0) as u32,
+            ];
+            let mut at = cli.at.clone();
+            at.sort_by(f64::total_cmp);
+            survey::run(
+                &chosen,
+                &survey::Options {
+                    desk: &desk,
+                    pixels,
+                    steps: cli.steps,
+                    fps: cli.fps,
+                    at,
+                    look: cli.look(),
+                },
+                &dir,
+            )
+        }
         mode => app::run(app::Options {
             mode,
             look: cli.look(),

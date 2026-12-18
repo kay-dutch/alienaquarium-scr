@@ -34,6 +34,12 @@ pub enum Mode {
     /// Render frames offscreen as fast as the GPU allows and report the
     /// time per frame.
     Bench(u32),
+    /// Run presets headless and measure them (frames, bodies) at chosen
+    /// moments.
+    Survey {
+        /// Output folder (frames and `survey.csv`).
+        dir: PathBuf,
+    },
     /// Windows screensaver preview inside the control panel's window.
     Preview(isize),
     /// The settings (a dialog on Windows later; for now, nothing).
@@ -73,6 +79,25 @@ pub struct Cli {
     /// reported).
     #[arg(long, default_value_t = 5, value_name = "N")]
     pub rounds: u32,
+
+    /// Run every preset (or `--only`) headless; at each `--at` moment save
+    /// the frame and measure it (frame verdict, bodies) into
+    /// DIR/survey.csv.
+    #[arg(long, value_name = "DIR")]
+    pub survey: Option<PathBuf>,
+
+    /// With --survey: the moments, in seconds of displayed frames.
+    #[arg(
+        long,
+        value_delimiter = ',',
+        default_value = "10,60,180",
+        value_name = "SECS,..."
+    )]
+    pub at: Vec<f64>,
+
+    /// With --survey: only these presets (names, any case).
+    #[arg(long, value_delimiter = ',', value_name = "NAME,...")]
+    pub only: Option<Vec<String>>,
 
     /// The settings.
     #[arg(short = 'c', long)]
@@ -212,6 +237,9 @@ impl Cli {
         }
         if let Some(frames) = self.bench {
             return Mode::Bench(frames.max(1));
+        }
+        if let Some(dir) = &self.survey {
+            return Mode::Survey { dir: dir.clone() };
         }
         if let Some(path) = &self.dump {
             return Mode::Dump { path: path.clone() };
