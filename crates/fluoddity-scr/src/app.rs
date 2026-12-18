@@ -15,15 +15,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use fluoddity_core::config::Boundary;
 use fluoddity_core::desk::{Desk, Rect};
-use fluoddity_core::display::Look;
-use fluoddity_core::framing::Mood;
-use fluoddity_core::palette::{Kind, Palette};
-use fluoddity_core::preset::Preset;
+use fluoddity_core::palette::Kind;
 use fluoddity_gpu::display::Mode as ViewMode;
-use fluoddity_gpu::frame::{Screen as FrameScreen, frame};
-use fluoddity_gpu::{Display, Gpu, Simulation};
+use fluoddity_gpu::show::{Output, Show, ShowOptions};
+use fluoddity_gpu::{Display, Gpu};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, WindowEvent};
@@ -33,7 +29,6 @@ use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
 
 use crate::cli::Mode;
-use crate::framing::Framing;
 use crate::{clock_seed, power, present, priority};
 
 /// What to run and how.
@@ -41,42 +36,14 @@ use crate::{clock_seed, power, present, priority};
 pub struct Options {
     /// Saver, test windows, one window or the Windows preview.
     pub mode: Mode,
-    /// The presets the keys step through, and the one to start with.
-    pub presets: Vec<Preset>,
-    /// Index of the first preset in `presets`.
-    pub preset: usize,
-    /// How frames are finished.
-    pub look: Look,
+    /// What plays and how (the keys step through its presets).
+    pub show: ShowOptions,
     /// What the views draw.
     pub view: ViewMode,
-    /// Physics sub-steps per frame.
-    pub steps: u32,
-    /// Where grid-start presets place their cohorts.
-    pub layout: fluoddity_core::layout::Layout,
-    /// Frames per second.
-    pub fps: u32,
-    /// Points per canvas texel.
-    pub texel: f64,
     /// Quit after this long.
     pub exit_after: Option<Duration>,
     /// Size of the single window, in points.
     pub size: (u32, u32),
-    /// How long each preset plays before the next (giants twice as long);
-    /// none: the one preset plays without end.
-    pub interval: Option<Duration>,
-    /// Fading through black between presets.
-    pub fade: Duration,
-    /// Palettes of this kind from this seed, a fresh one per world (key c:
-    /// the next, a: animal or random); none: upstream's rainbow (key w goes
-    /// back to it).
-    pub palette: Option<(Kind, u64)>,
-    /// Shift wrapping worlds to put their bodies on the thirds, preferring
-    /// this mood; none: no framing.
-    pub framing: Option<Mood>,
-    /// Other species in every preset's world.
-    pub with: Vec<Preset>,
-    /// Captions: the name at the start, each world's as it begins.
-    pub subtitles: bool,
     /// Which monitors the saver covers, left to right (`settings::screens_on`).
     pub monitors: Vec<bool>,
 }
@@ -125,31 +92,16 @@ pub struct App {
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
     screens: Vec<Screen>,
-    /// The world over the screens, and its simulation (built with the
-    /// windows, again when the desk changes shape).
-    desk: Option<Desk>,
-    simulation: Option<Simulation>,
-    /// Which of `options.presets` runs.
-    preset: usize,
+    /// What plays (its world built with the windows, again when the desk
+    /// changes shape).
+    show: Show,
     started: Instant,
-    /// When the preset playing started (its slot and its fade count from
-    /// here).
-    slot_started: Instant,
-    /// The colours the worlds are drawn in (none: the rainbow), and how
-    /// many palettes have been drawn.
-    palette: Option<Palette>,
-    palettes: u64,
-    /// The world's framing (built with the world).
-    framing: Option<Framing>,
-    /// The captions (clock: `started`), and the one the first screen's
-    /// display holds.
-    captions: fluoddity_core::subtitles::Timeline,
-    shown: Option<fluoddity_core::subtitles::Caption>,
+    /// When the last frame was drawn (the show's clock).
+    last_frame: Option<Instant>,
     /// The window on the primary monitor: the captions show there.
     reference: usize,
     /// Shared with the pacing thread.
     pace: Arc<Pace>,
-    frames: u64,
     cursor_origin: Option<(f64, f64)>,
     global_origin: Option<(f64, f64)>,
     /// The monitors the saver covers, as (x, y, width, height) in desktop
@@ -257,17 +209,6 @@ impl App {
             Place::Tile(x, y) => Rect::new(f64::from(x) / scale, f64::from(y) / scale, w, h),
             Place::Alone => Rect::new(0.0, 0.0, w, h),
         }
-    }
-
-    /// The preset running.
-    /// The species of `preset`'s world: it, and the `--with` ones.
-    fn species(&self, preset: &Preset) -> Vec<(fluoddity_core::config::SimulationConfig, usize)> {
-        let with: Vec<&Preset> = self.options.with.iter().collect();
-        fluoddity_core::ecosystem::species(preset, &with)
-    }
-
-    fn current(&self) -> &Preset {
-        &self.options.presets[self.preset]
     }
 
     /// Window attributes and places for the mode.
@@ -421,7 +362,7 @@ impl App {
     fn attach_all(&mut self, windows: Vec<(Arc<Window>, Place)>) -> Result<()> {
         loop {
             self.screens.clear();
-            self.simulation = None;
+            self.show.drop_world();
             self.gpu = None;
             let attached = windows
                 .iter()
@@ -444,43 +385,19 @@ impl App {
         Ok(())
     }
 
-    /// The desk over the screens as they are now, and a simulation of it
-    /// (from the preset's start).
+    /// The desk over the screens as they are now, and the show's world on
+    /// it (from the preset's start).
     fn build_world(&mut self) {
         let Some(gpu) = &self.gpu else { return };
         if self.screens.is_empty() {
             return;
         }
         let rects = (0..self.screens.len()).map(|i| self.rect(i)).collect();
-        let desk = Desk::new(rects, self.options.texel);
-        let preset = self.current();
-        let mut simulation = Simulation::new(
-            &gpu.device,
-            &gpu.queue,
-            &preset.saved.configs[0],
-            preset.saved.world,
-            desk.canvas,
-            desk.entities,
+        self.show.build(
+            gpu,
+            Desk::new(rects, self.options.show.texel),
+            self.reference,
         );
-        simulation.set_layout(self.options.layout);
-        if !self.options.with.is_empty() || preset.saved.configs.len() > 1 {
-            simulation.set_species(&self.species(preset), preset.saved.world);
-        }
-        tracing::info!(
-            screens = ?desk.screens,
-            bounds = ?desk.bounds,
-            canvas = ?desk.canvas,
-            entities = desk.entities,
-            preset = preset.name,
-            "world"
-        );
-        self.framing = self.options.framing.map(|mood| {
-            let mut f = Framing::new(&gpu.device, &gpu.queue, &simulation, &desk, mood);
-            f.reset(preset.saved.world.boundary == Boundary::Wrap);
-            f
-        });
-        self.desk = Some(desk);
-        self.simulation = Some(simulation);
     }
 
     fn add_screen(&mut self, window: Arc<Window>, place: Place, i: usize) -> Result<()> {
@@ -529,10 +446,6 @@ impl App {
             format,
         );
         display.mode = self.options.view;
-        display.palette = self.palette.clone();
-        if self.screens.len() == self.reference {
-            self.shown = None;
-        }
         self.screens.push(Screen {
             window,
             surface,
@@ -557,45 +470,6 @@ impl App {
         self.attach_all(windows)?;
         tracing::info!("GPU state rebuilt");
         Ok(())
-    }
-
-    /// Run preset `index` (wrapping) from its start.
-    fn set_preset(&mut self, index: isize) {
-        let n = self.options.presets.len() as isize;
-        self.preset = index.rem_euclid(n) as usize;
-        self.slot_started = Instant::now();
-        let preset = &self.options.presets[self.preset];
-        tracing::info!(category = %preset.category, name = %preset.name, "preset");
-        let species = self.species(preset);
-        if let Some(simulation) = &mut self.simulation {
-            simulation.set_species(&species, preset.saved.world);
-        }
-        if let Some(framing) = &mut self.framing {
-            framing.reset(preset.saved.world.boundary == Boundary::Wrap);
-        }
-        if self.options.subtitles {
-            let with: Vec<&Preset> = self.options.with.iter().collect();
-            let caption = fluoddity_core::subtitles::of_world(preset, &with);
-            let now = self.started.elapsed().as_secs_f64();
-            self.captions
-                .show(caption, now, fluoddity_core::subtitles::WORLD_SECONDS);
-        }
-        self.next_palette();
-    }
-
-    /// Draw the next random palette, when palettes are on, for every
-    /// screen.
-    fn next_palette(&mut self) {
-        let Some((kind, seed)) = self.options.palette else {
-            return;
-        };
-        let palette = Palette::draw(kind, seed.wrapping_add(self.palettes));
-        self.palettes += 1;
-        tracing::info!(name = palette.name, stops = palette.stops.len(), "palette");
-        for screen in &mut self.screens {
-            screen.display.palette = Some(palette.clone());
-        }
-        self.palette = Some(palette);
     }
 
     /// Poll the desktop-wide pointer position: true once it has moved a
@@ -654,9 +528,10 @@ impl App {
         if let Some(limit) = self.options.exit_after
             && self.started.elapsed() >= limit
         {
-            let fps = self.frames as f64 / self.started.elapsed().as_secs_f64();
+            let frames = self.show.frames();
+            let fps = frames as f64 / self.started.elapsed().as_secs_f64();
             tracing::info!(
-                frames = self.frames,
+                frames,
                 fps = format_args!("{fps:.1}"),
                 "time is up, exiting"
             );
@@ -678,58 +553,16 @@ impl App {
         false
     }
 
-    /// One frame: step the simulation once and draw every screen that has
-    /// a texture to draw into.
+    /// One frame: the show steps its world once and draws every screen
+    /// that has a texture to draw into.
     fn draw(&mut self) {
         // A window resized (one-window mode): the world changes shape, so
         // it starts again.
         let rects: Vec<Rect> = (0..self.screens.len()).map(|i| self.rect(i)).collect();
-        if self.desk.as_ref().is_none_or(|d| d.screens != rects) {
+        if self.show.desk().is_none_or(|d| d.screens != rects) {
             self.build_world();
-            self.slot_started = Instant::now();
         }
-        // The showcase: the next preset when this one's slot is over, and
-        // the fade through black at both ends.
-        let slot = self
-            .options
-            .interval
-            .map(|base| fluoddity_core::showcase::slot(&self.options.presets[self.preset], base));
-        if self.options.presets.len() > 1
-            && slot.is_some_and(|slot| self.slot_started.elapsed() >= slot)
-        {
-            self.set_preset(self.preset as isize + 1);
-        }
-        let mut look = self.options.look;
-        look.brightness *= fluoddity_core::showcase::fade(
-            self.slot_started.elapsed(),
-            slot.filter(|_| self.options.presets.len() > 1),
-            self.options.fade,
-        );
-        let (Some(gpu), Some(desk), Some(simulation)) =
-            (&self.gpu, &self.desk, &mut self.simulation)
-        else {
-            return;
-        };
-        // The captions, on the primary monitor's screen.
-        let now = self.started.elapsed().as_secs_f64();
-        let caption = self.captions.at(now);
-        if let Some(first) = self.screens.get_mut(self.reference) {
-            if caption.map(|c| c.0) != self.shown.as_ref() {
-                self.shown = caption.map(|c| c.0.clone());
-                first.display.set_caption(self.shown.as_ref());
-            }
-            first.display.subtitle_opacity = caption.map_or(0.0, |c| c.1);
-        }
-        let shift = match &mut self.framing {
-            Some(framing) => {
-                let dt = 1.0 / f64::from(self.options.fps.max(1));
-                if let Err(e) = framing.step(&gpu.device, &gpu.queue, dt, false) {
-                    tracing::warn!(error = %e, "framing");
-                }
-                framing.shift()
-            }
-            None => [0.0; 2],
-        };
+        let Some(gpu) = &self.gpu else { return };
         let mut textures = Vec::with_capacity(self.screens.len());
         for (i, screen) in self.screens.iter_mut().enumerate() {
             textures.push(acquire(
@@ -750,48 +583,33 @@ impl App {
                     .map(|t| t.texture.create_view(&Default::default()))
             })
             .collect();
-        let mut screens: Vec<FrameScreen<'_>> = self
+        let mut outputs: Vec<Output<'_>> = self
             .screens
             .iter_mut()
             .zip(&targets)
             .enumerate()
-            .filter_map(|(i, (screen, target))| {
-                let target = target.as_ref()?;
-                let view = fluoddity_core::display::View {
-                    shift,
-                    ..desk.view(i, [screen.config.width, screen.config.height])
-                };
-                Some(FrameScreen {
+            .filter_map(|(index, (screen, target))| {
+                Some(Output {
                     display: &mut screen.display,
-                    view,
-                    target,
+                    target: target.as_ref()?,
+                    index,
                 })
             })
             .collect();
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        frame(
-            &mut encoder,
-            simulation,
-            &mut screens,
-            &look,
-            self.options.steps,
-        );
-        drop(screens);
-        gpu.queue.submit([encoder.finish()]);
+        // The show's clock runs on the frames' real spacing, a pause (nobody
+        // looking) counting as at most a quarter second.
+        let now = Instant::now();
+        let dt = self
+            .last_frame
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f64().min(0.25));
+        self.last_frame = Some(now);
+        self.show.frame(gpu, &mut outputs, self.reference, dt);
+        drop(outputs);
         for (screen, texture) in self.screens.iter().zip(textures) {
             if let Some(texture) = texture {
                 screen.window.pre_present_notify();
                 gpu.queue.present(texture);
             }
-        }
-        self.frames += 1;
-        if self.frames.is_multiple_of(600) {
-            let fps = self.frames as f64 / self.started.elapsed().as_secs_f64();
-            tracing::debug!(
-                frames = self.frames,
-                fps = format_args!("{fps:.1}"),
-                "running"
-            );
         }
     }
 
@@ -1013,7 +831,6 @@ impl ApplicationHandler<Tick> for App {
                         }
                     };
                     let mode = screen.display.mode;
-                    let palette = screen.display.palette.take();
                     screen.display = Display::new(
                         &gpu.device,
                         &gpu.queue,
@@ -1021,11 +838,6 @@ impl ApplicationHandler<Tick> for App {
                         screen.config.format,
                     );
                     screen.display.mode = mode;
-                    screen.display.palette = palette;
-                    if i == self.reference {
-                        // The new display has no caption yet.
-                        self.shown = None;
-                    }
                 }
             }
             WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
@@ -1068,14 +880,9 @@ impl ApplicationHandler<Tick> for App {
                 match logical_key {
                     Key::Named(NamedKey::Escape) => event_loop.exit(),
                     Key::Character(c) if c == "q" => event_loop.exit(),
-                    Key::Character(c) if c == "n" => self.set_preset(self.preset as isize + 1),
-                    Key::Character(c) if c == "p" => self.set_preset(self.preset as isize - 1),
-                    Key::Character(c) if c == "r" => {
-                        if let Some(simulation) = &mut self.simulation {
-                            simulation.reset();
-                            tracing::info!("restart");
-                        }
-                    }
+                    Key::Character(c) if c == "n" => self.show.next(),
+                    Key::Character(c) if c == "p" => self.show.previous(),
+                    Key::Character(c) if c == "r" => self.show.restart(),
                     Key::Character(c) if c == "t" => {
                         for screen in &mut self.screens {
                             screen.display.mode = match screen.display.mode {
@@ -1084,40 +891,28 @@ impl ApplicationHandler<Tick> for App {
                             };
                         }
                     }
-                    Key::Character(c) if c == "c" => {
-                        if self.options.palette.is_none() {
-                            self.options.palette = Some((Kind::Animal, clock_seed()));
-                        }
-                        self.next_palette();
-                    }
+                    Key::Character(c) if c == "c" => match self.show.palette_kind() {
+                        Some(_) => self.show.next_palette(),
+                        None => self.show.use_palettes(Kind::Animal, clock_seed()),
+                    },
                     Key::Character(c) if c == "a" => {
-                        let (kind, seed) =
-                            self.options.palette.unwrap_or((Kind::Random, clock_seed()));
-                        let kind = match kind {
-                            Kind::Animal => Kind::Random,
-                            Kind::Random => Kind::Animal,
+                        let kind = match self.show.palette_kind() {
+                            Some(Kind::Animal) => Kind::Random,
+                            _ => Kind::Animal,
                         };
-                        self.options.palette = Some((kind, seed));
-                        self.next_palette();
+                        self.show.use_palettes(kind, clock_seed());
                     }
-                    Key::Character(c) if c == "w" => {
-                        self.options.palette = None;
-                        self.palette = None;
-                        for screen in &mut self.screens {
-                            screen.display.palette = None;
-                        }
-                        tracing::info!("rainbow");
-                    }
+                    Key::Character(c) if c == "w" => self.show.rainbow(),
                     Key::Character(c) if c == "b" => {
-                        let look = &mut self.options.look;
+                        let look = self.show.look_mut();
                         look.motion_blur_samples =
                             if look.motion_blur_samples > 1 { 1 } else { 10 };
                         tracing::info!(samples = look.motion_blur_samples, "motion blur");
                     }
                     Key::Named(NamedKey::Space | NamedKey::ArrowRight | NamedKey::Enter) => {
-                        self.set_preset(self.preset as isize + 1);
+                        self.show.next();
                     }
-                    Key::Named(NamedKey::ArrowLeft) => self.set_preset(self.preset as isize - 1),
+                    Key::Named(NamedKey::ArrowLeft) => self.show.previous(),
                     _ => {}
                 }
             }
@@ -1184,7 +979,7 @@ pub fn run(options: Options) -> Result<()> {
         .build()
         .context("creating the event loop")?;
     event_loop.set_control_flow(ControlFlow::Wait);
-    let pace = Arc::new(Pace::new(options.fps));
+    let pace = Arc::new(Pace::new(options.show.fps));
     {
         let proxy = event_loop.create_proxy();
         let pace = Arc::clone(&pace);
@@ -1202,33 +997,16 @@ pub fn run(options: Options) -> Result<()> {
             })
             .context("starting the pacing thread")?;
     }
-    let captions = if options.subtitles {
-        let with: Vec<&Preset> = options.with.iter().collect();
-        crate::opening(&options.presets[options.preset], &with)
-    } else {
-        fluoddity_core::subtitles::Timeline::default()
-    };
-    let palette = options
-        .palette
-        .map(|(kind, seed)| Palette::draw(kind, seed));
     let mut app = App {
-        preset: options.preset,
-        palette,
-        palettes: 1,
-        framing: None,
-        captions,
-        shown: None,
+        show: Show::new(options.show.clone()),
         reference: 0,
         options,
         instance: fluoddity_gpu::gpu::instance(),
         gpu: None,
         screens: Vec::new(),
-        desk: None,
-        simulation: None,
         started: Instant::now(),
-        slot_started: Instant::now(),
+        last_frame: None,
         pace,
-        frames: 0,
         cursor_origin: None,
         global_origin: None,
         covered: Vec::new(),

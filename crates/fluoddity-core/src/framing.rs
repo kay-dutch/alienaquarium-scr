@@ -13,6 +13,12 @@
 //! The bodies come from the particles' density (`metrics::segment`); a
 //! body weighs its mass, more with knots in it (nuclei, organelles: the
 //! detail the eye goes to).
+//!
+//! A large single organism is the picture's subject, not a detail in it:
+//! it goes to the centre of the main screen instead (the owner's call),
+//! from 60 % of the particles until it shrinks below 45 %. (Measured at
+//! 60 s: the giants' bodies hold 0.67-0.99 of the particles, zoos' largest
+//! 0.07-0.25, touching clusters up to 0.48; a tenth centred zoo cells.)
 
 use crate::desk::Desk;
 use crate::metrics::{Density, Segmentation};
@@ -42,6 +48,28 @@ pub struct Focus {
     pub at: [f64; 2],
     /// Mass, more with knots.
     pub weight: f64,
+    /// Its share of all the particles.
+    pub share: f64,
+}
+
+/// Where the framed body is put.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    /// On one of the thirds (an index into the points).
+    Third(usize),
+    /// At the centre of the main screen: a large single organism.
+    Centre,
+}
+
+/// A body is large (centred) from this share of the particles...
+pub const LARGE: f64 = 0.6;
+/// ...until it falls below this one.
+pub const NO_LONGER_LARGE: f64 = 0.45;
+
+/// The centre of the main screen (`reference`, on `desk`), in world units.
+pub fn centre(desk: &Desk, reference: usize) -> [f64; 2] {
+    let r = desk.screens[reference.min(desk.screens.len().saturating_sub(1))];
+    desk.world_rect(r).0
 }
 
 /// Bodies handed to the framing: the heaviest few (it frames one and
@@ -95,10 +123,16 @@ pub fn points(desk: &Desk, mood: Mood) -> Vec<Point> {
 }
 
 /// The heaviest `n` bodies of `segments` (on a `grid` of cells over the
-/// world spanning ±`half`; centroids in cells, a cell's centre at +0.5),
-/// as focuses: weight = mass × (1 + knots / 4),
-/// knots counted up to 8.
-pub fn focuses(segments: &Segmentation, grid: [usize; 2], half: [f64; 2], n: usize) -> Vec<Focus> {
+/// world spanning ±`half`; centroids in cells, a cell's centre at +0.5;
+/// `entities` particles in all), as focuses: weight = mass × (1 + knots /
+/// 4), knots counted up to 8.
+pub fn focuses(
+    segments: &Segmentation,
+    grid: [usize; 2],
+    half: [f64; 2],
+    entities: u32,
+    n: usize,
+) -> Vec<Focus> {
     let mut focuses: Vec<Focus> = segments
         .bodies
         .iter()
@@ -108,6 +142,7 @@ pub fn focuses(segments: &Segmentation, grid: [usize; 2], half: [f64; 2], n: usi
                 (f64::from(b.centroid[1]) / grid[1] as f64 * 2.0 - 1.0) * half[1],
             ],
             weight: f64::from(b.mass) * (1.0 + f64::from(b.nuclei.min(8)) / 4.0),
+            share: f64::from(b.mass) / f64::from(entities.max(1)),
         })
         .collect();
     focuses.sort_by(|a, b| b.weight.total_cmp(&a.weight));
@@ -123,8 +158,45 @@ pub fn focuses_of(d: &Density, entities: u32, half: [f64; 2], wrap: bool) -> Vec
     let mean = f64::from(entities) / (d.width * d.height).max(1) as f64;
     let enter = (3.0 * mean).ceil() as u32;
     let stay = (1.5 * mean).ceil() as u32;
-    let segments = crate::metrics::segment(d, enter, stay, 40, wrap);
-    focuses(&segments, [d.width, d.height], half, FOCUSES)
+    let mut segments = crate::metrics::segment(d, enter, stay, 40, wrap);
+    if wrap {
+        for (b, c) in circular_centres(&segments, d).into_iter().enumerate() {
+            segments.bodies[b].centroid = c;
+        }
+    }
+    focuses(&segments, [d.width, d.height], half, entities, FOCUSES)
+}
+
+/// Each body's centre on a torus, in cells: the circular mean of its
+/// cells (weighted by their counts) on each axis. The segmentation's own
+/// centroid unwraps around one cell, which puts a body wider than half the
+/// world in its gap (seen on Chambers and Ribbon, centred on nothing).
+fn circular_centres(segments: &Segmentation, d: &Density) -> Vec<[f32; 2]> {
+    let n = segments.bodies.len();
+    let mut sums = vec![[0f64; 4]; n];
+    for (i, &label) in segments.label.iter().enumerate() {
+        let Some(s) = sums.get_mut(label as usize) else {
+            continue;
+        };
+        let m = f64::from(d.count[i]);
+        let ax = std::f64::consts::TAU * ((i % d.width) as f64 + 0.5) / d.width as f64;
+        let ay = std::f64::consts::TAU * ((i / d.width) as f64 + 0.5) / d.height as f64;
+        s[0] += m * ax.cos();
+        s[1] += m * ax.sin();
+        s[2] += m * ay.cos();
+        s[3] += m * ay.sin();
+    }
+    sums.iter()
+        .map(|s| {
+            let turn = |c: f64, sn: f64| {
+                sn.atan2(c).rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU
+            };
+            [
+                (turn(s[0], s[1]) * d.width as f64) as f32,
+                (turn(s[2], s[3]) * d.height as f64) as f32,
+            ]
+        })
+        .collect()
 }
 
 /// `d` wrapped into [-half, half) on each axis: the shortest way round.
@@ -159,7 +231,7 @@ pub enum Aim {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Anchor {
     at: [f64; 2],
-    point: usize,
+    spot: Spot,
 }
 
 /// The framing over time: one body followed and put on one point, the
@@ -178,80 +250,95 @@ pub struct Framer {
     pub target: [f64; 2],
     /// The world's half extent.
     pub half: [f64; 2],
+    /// The main screen's centre, where large bodies go.
+    pub centre: [f64; 2],
     anchor: Option<Anchor>,
 }
 
 impl Framer {
-    /// No shift, in a world spanning ±`half`.
-    pub fn new(half: [f64; 2]) -> Framer {
+    /// No shift, in a world spanning ±`half` whose main screen is centred
+    /// at `centre`.
+    pub fn new(half: [f64; 2], centre: [f64; 2]) -> Framer {
         Framer {
             shift: [0.0; 2],
             target: [0.0; 2],
             half,
+            centre,
             anchor: None,
         }
     }
 
     /// Aim from a new count's `focuses` (heaviest first): follow the body
     /// framed so far if it is still there and still heavy; otherwise
-    /// frame the heaviest, on the point it shows nearest to now. The target
-    /// moves only when the body is off its point by more than [`SETTLED`].
+    /// frame the heaviest. A large body ([`LARGE`]) goes to the main
+    /// screen's centre, any other to the third it shows nearest to now; a
+    /// followed body that grows large is centred, a centred one that
+    /// shrinks below [`NO_LONGER_LARGE`] goes to a third. The target moves
+    /// only when the body is off its spot by more than [`SETTLED`].
     pub fn aim(&mut self, focuses: &[Focus], points: &[Point]) -> Aim {
         let (Some(heaviest), false) = (focuses.first(), points.is_empty()) else {
             return Aim::Nothing;
         };
         let half = self.half;
-        let followed = self.anchor.and_then(|a| {
-            focuses
-                .iter()
-                .filter(|f| f.weight >= KEEP * heaviest.weight)
-                .map(|f| (distance2(f.at, a.at, half), f))
-                .filter(|(d, _)| *d <= FOLLOW * FOLLOW)
-                .min_by(|x, y| x.0.total_cmp(&y.0))
-                .map(|(_, f)| Anchor {
-                    at: f.at,
-                    point: a.point,
-                })
-        });
-        let anchor = followed.unwrap_or_else(|| {
-            let shown = [
-                heaviest.at[0] + self.shift[0],
-                heaviest.at[1] + self.shift[1],
-            ];
-            let point = (0..points.len())
+        let shift = self.shift;
+        let nearest_third = |at: [f64; 2]| {
+            let shown = [at[0] + shift[0], at[1] + shift[1]];
+            let i = (0..points.len())
                 .min_by(|&i, &j| {
                     let cost = |k: usize| distance2(shown, points[k].at, half);
                     cost(i).total_cmp(&cost(j))
                 })
                 .unwrap_or(0);
-            Anchor {
-                at: heaviest.at,
-                point,
-            }
+            Spot::Third(i)
+        };
+        let followed = self.anchor.and_then(|a| {
+            focuses
+                .iter()
+                .filter(|f| f.weight >= KEEP * heaviest.weight)
+                .map(|f| (distance2(f.at, a.at, half), *f))
+                .filter(|(d, _)| *d <= FOLLOW * FOLLOW)
+                .min_by(|x, y| x.0.total_cmp(&y.0))
+                .map(|(_, f)| (f, a.spot))
         });
-        let p = points[anchor.point.min(points.len() - 1)].at;
+        let (body, spot) = match followed {
+            Some((f, spot)) => {
+                let spot = match spot {
+                    Spot::Third(_) if f.share >= LARGE => Spot::Centre,
+                    Spot::Centre if f.share < NO_LONGER_LARGE => nearest_third(f.at),
+                    spot => spot,
+                };
+                (f, spot)
+            }
+            None if heaviest.share >= LARGE => (*heaviest, Spot::Centre),
+            None => (*heaviest, nearest_third(heaviest.at)),
+        };
+        let p = match spot {
+            Spot::Centre => self.centre,
+            Spot::Third(i) => points[i.min(points.len() - 1)].at,
+        };
         let off = distance2(
-            [anchor.at[0] + self.target[0], anchor.at[1] + self.target[1]],
+            [body.at[0] + self.target[0], body.at[1] + self.target[1]],
             p,
             half,
         );
+        let moved_spot = self.anchor.is_some_and(|a| a.spot != spot);
         let aim = if followed.is_none() {
             Aim::Picked
-        } else if off > SETTLED * SETTLED {
+        } else if moved_spot || off > SETTLED * SETTLED {
             Aim::Followed
         } else {
             Aim::Kept
         };
         if aim != Aim::Kept {
-            self.target = wrap([p[0] - anchor.at[0], p[1] - anchor.at[1]], half);
+            self.target = wrap([p[0] - body.at[0], p[1] - body.at[1]], half);
         }
-        self.anchor = Some(anchor);
+        self.anchor = Some(Anchor { at: body.at, spot });
         aim
     }
 
-    /// The index of the point the framed body is put on, if any.
-    pub fn point(&self) -> Option<usize> {
-        self.anchor.map(|a| a.point)
+    /// Where the framed body is put, if any.
+    pub fn spot(&self) -> Option<Spot> {
+        self.anchor.map(|a| a.spot)
     }
 
     /// Move `dt` seconds toward the target: exponentially, never faster
@@ -349,6 +436,30 @@ mod tests {
         assert!(near(f[0].at, [x, y], 1e-6), "{:?}", f[0].at);
     }
 
+    /// A band across the seam is centred on the seam, not mid-world.
+    #[test]
+    fn a_body_across_the_seam_is_centred_on_it() {
+        let (w, h) = (40, 20);
+        let mut count = vec![1u32; w * h];
+        for y in 8..12 {
+            for x in (0..6).chain(34..40) {
+                count[y * w + x] = 80;
+            }
+        }
+        let entities = count.iter().sum();
+        let d = Density {
+            width: w,
+            height: h,
+            count,
+            cell_of: Vec::new(),
+        };
+        let f = focuses_of(&d, entities, [2.0, 1.0], true);
+        assert_eq!(f.len(), 1, "{f:?}");
+        // x at the seam (±2), y mid-world.
+        assert!((f[0].at[0].abs() - 2.0).abs() < 0.05, "{:?}", f[0].at);
+        assert!(f[0].at[1].abs() < 0.05, "{:?}", f[0].at);
+    }
+
     #[test]
     fn wrap_is_the_shortest_way_round() {
         let half = [2.0, 1.0];
@@ -378,14 +489,15 @@ mod tests {
             ],
             label: vec![],
         };
-        let f = focuses(&seg, [20, 10], [2.0, 1.0], 2);
+        let f = focuses(&seg, [20, 10], [2.0, 1.0], 1000, 2);
         assert_eq!(f.len(), 2);
         assert_eq!(f[0].weight, 300.0);
+        assert!((f[0].share - 0.3).abs() < 1e-12);
         assert_eq!(f[1].weight, 300.0, "knots count: 100 × (1 + 8/4)");
         // 15 cells of 20 across: half way from the centre to the right.
         assert!(near(f[1].at, [0.5 * 2.0, 0.8], 1e-6));
         // The middle of the grid is the world's centre.
-        let f = focuses(&seg, [20, 10], [2.0, 1.0], 3);
+        let f = focuses(&seg, [20, 10], [2.0, 1.0], 1000, 3);
         assert!(near(f[2].at, [0.0, 0.0], 1e-6));
     }
 
@@ -405,13 +517,15 @@ mod tests {
             Focus {
                 at: [-0.05, 0.05],
                 weight: 10.0,
+                share: 0.01,
             },
             Focus {
                 at: [0.9, -0.5],
                 weight: 3.0,
+                share: 0.01,
             },
         ];
-        let mut framer = Framer::new(e);
+        let mut framer = Framer::new(e, [0.0; 2]);
         assert_eq!(framer.aim(&f, &points(&desk, Mood::Rising)), Aim::Picked);
         let at = shown(&framer, &f[0]);
         assert!(
@@ -419,7 +533,7 @@ mod tests {
             "{at:?}"
         );
         // Sombre: a falling third instead.
-        let mut framer = Framer::new(e);
+        let mut framer = Framer::new(e, [0.0; 2]);
         framer.aim(&f, &points(&desk, Mood::Falling));
         let at = shown(&framer, &f[0]);
         assert!(
@@ -433,14 +547,16 @@ mod tests {
         let desk = one_screen();
         let e = crate::sizing::world_half_extent(desk.canvas);
         let pts = points(&desk, Mood::Even);
-        let mut framer = Framer::new(e);
+        let mut framer = Framer::new(e, [0.0; 2]);
         let mut a = Focus {
             at: [0.1, 0.1],
             weight: 10.0,
+            share: 0.01,
         };
         let b = Focus {
             at: [-0.8, 0.4],
             weight: 8.0,
+            share: 0.01,
         };
         framer.aim(&[a, b], &pts);
         let first = framer.target;
@@ -465,16 +581,64 @@ mod tests {
     }
 
     #[test]
+    fn a_large_body_goes_to_the_main_screen_centre() {
+        // Two screens: the main one is the second.
+        let desk = Desk::new(
+            vec![
+                Rect::new(0.0, 0.0, 1920.0, 1080.0),
+                Rect::new(1920.0, 0.0, 1920.0, 1080.0),
+            ],
+            2.0,
+        );
+        let e = crate::sizing::world_half_extent(desk.canvas);
+        let middle = centre(&desk, 1);
+        assert!(near(middle, desk.world_rect(desk.screens[1]).0, 1e-12));
+        let pts = points(&desk, Mood::Rising);
+        let mut framer = Framer::new(e, middle);
+        let mut giant = Focus {
+            at: [-0.3, 0.2],
+            weight: 50.0,
+            share: 0.9,
+        };
+        assert_eq!(framer.aim(&[giant], &pts), Aim::Picked);
+        assert_eq!(framer.spot(), Some(Spot::Centre));
+        let shown = [
+            giant.at[0] + framer.target[0],
+            giant.at[1] + framer.target[1],
+        ];
+        assert!(near(shown, middle, 1e-9), "{shown:?}");
+        // Shrinking a little, it stays centred; below 45 %, it goes to a third.
+        giant.share = 0.5;
+        framer.aim(&[giant], &pts);
+        assert_eq!(framer.spot(), Some(Spot::Centre));
+        giant.share = 0.4;
+        assert_eq!(framer.aim(&[giant], &pts), Aim::Followed);
+        assert!(matches!(framer.spot(), Some(Spot::Third(_))));
+        // Growing past 60 % again: centred again.
+        giant.share = 0.7;
+        framer.aim(&[giant], &pts);
+        assert_eq!(framer.spot(), Some(Spot::Centre));
+        // A small body is never centred.
+        let mut framer = Framer::new(e, middle);
+        let small = Focus {
+            share: 0.3,
+            ..giant
+        };
+        framer.aim(&[small], &pts);
+        assert!(matches!(framer.spot(), Some(Spot::Third(_))));
+    }
+
+    #[test]
     fn the_framer_eases_slowly_the_short_way() {
         let half = [1.3, 0.75];
-        let mut f = Framer::new(half);
+        let mut f = Framer::new(half, [0.0; 2]);
         f.target = [-1.2, 0.0];
         f.shift = [1.2, 0.0];
         // 0.2 away round the seam, not 2.4 across.
         f.step(1.0);
         assert!(f.shift[0] > 1.2 || f.shift[0] < -1.2 + 0.2, "{:?}", f.shift);
         // Never faster than MAX_SPEED.
-        let mut f = Framer::new(half);
+        let mut f = Framer::new(half, [0.0; 2]);
         f.target = [1.0, 0.5];
         let before = f.shift;
         f.step(1.0);

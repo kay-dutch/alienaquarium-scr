@@ -3,10 +3,12 @@
 
 pub mod display;
 pub mod frame;
+pub mod framing;
 pub mod gpu;
 pub mod offscreen;
 pub mod probe;
 pub mod shaders;
+pub mod show;
 pub mod simulation;
 
 pub use display::Display;

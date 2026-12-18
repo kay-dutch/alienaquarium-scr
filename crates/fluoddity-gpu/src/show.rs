@@ -1,0 +1,406 @@
+//! The show: what plays, and when, on whatever screens a host gives it.
+//! Shared by the app (winit windows) and the macOS saver (one view per
+//! screen), so both play the same way.
+//!
+//! One world covers the desk (every screen the show draws on), stepped
+//! once a frame and drawn on every screen: the playlist in slots of the
+//! interval (giants twice as long); the first world fading in from black,
+//! each next one revealed by a page turn on every screen at once (the old
+//! world's last frame lifted off from the bottom left corner, two
+//! seconds); a palette per world; the framing; the captions (the title
+//! card, each world's name) on the reference screen, the primary monitor's.
+//!
+//! The show keeps its own clock, advanced by each frame's `dt`: a host
+//! paused while nobody sees it resumes where it was, and a headless one
+//! runs on frames.
+
+use std::time::Duration;
+
+use fluoddity_core::config::{Boundary, SimulationConfig};
+use fluoddity_core::desk::Desk;
+use fluoddity_core::display::{Look, View};
+use fluoddity_core::framing::Mood;
+use fluoddity_core::layout::Layout;
+use fluoddity_core::palette::{Kind, Palette};
+use fluoddity_core::preset::Preset;
+use fluoddity_core::subtitles::{self, Caption, Timeline};
+
+use crate::frame::{Screen, frame};
+use crate::framing::Framing;
+use crate::{Display, Gpu, Simulation};
+
+/// How a show plays.
+#[derive(Debug, Clone)]
+pub struct ShowOptions {
+    /// The playlist, in playing order.
+    pub presets: Vec<Preset>,
+    /// The first to play.
+    pub preset: usize,
+    /// Each world's slot (giants twice as long); none: one plays without
+    /// end.
+    pub interval: Option<Duration>,
+    /// The first world's fade in from black.
+    pub fade: Duration,
+    /// Palettes of this kind from this seed, a fresh one per world; none:
+    /// the rainbow.
+    pub palette: Option<(Kind, u64)>,
+    /// Framing in this mood; none: off.
+    pub framing: Option<Mood>,
+    /// Other species in every world.
+    pub with: Vec<Preset>,
+    /// The title card's name and version; none: no captions at all.
+    pub title: Option<(String, String)>,
+    /// How frames are finished.
+    pub look: Look,
+    /// Physics sub-steps per frame.
+    pub steps: u32,
+    /// Where grid-start presets place their cohorts.
+    pub layout: Layout,
+    /// Frames a second (the framing's clock).
+    pub fps: u32,
+    /// Points per canvas texel.
+    pub texel: f64,
+    /// Headless: wait for the framing's counts (reproducible frames).
+    pub headless: bool,
+}
+
+/// How long a page turn takes, in seconds (the owner: 2, then "shorter,
+/// maybe 1 sec").
+pub const TURN_SECONDS: f64 = 1.0;
+
+/// One screen of a frame: its display, where it presents, and its index
+/// on the desk.
+#[derive(Debug)]
+pub struct Output<'a> {
+    /// The display.
+    pub display: &'a mut Display,
+    /// Where it presents.
+    pub target: &'a wgpu::TextureView,
+    /// Its screen on the desk.
+    pub index: usize,
+}
+
+/// The show.
+#[derive(Debug)]
+pub struct Show {
+    options: ShowOptions,
+    preset: usize,
+    /// The show's clock, in seconds.
+    time: f64,
+    /// When the world playing started, on the clock.
+    slot_start: f64,
+    /// Still the first world (it fades in; later ones turn in).
+    first_world: bool,
+    /// A change of world asked for (keys), made at the next frame.
+    queued: Option<isize>,
+    /// When the page turn began, on the clock.
+    turn_start: Option<f64>,
+    /// The look of the last frame (the page is kept as it was shown).
+    last_look: Look,
+    palette: Option<Palette>,
+    palettes: u64,
+    captions: Timeline,
+    desk: Option<Desk>,
+    simulation: Option<Simulation>,
+    framing: Option<Framing>,
+    frames: u64,
+}
+
+impl Show {
+    /// A show; nothing plays until [`Show::build`] gives it a desk.
+    pub fn new(options: ShowOptions) -> Show {
+        let preset = options.preset.min(options.presets.len().saturating_sub(1));
+        let mut captions = Timeline::default();
+        if let Some((name, version)) = &options.title {
+            captions.show(Caption::title(name, version), 0.0, subtitles::TITLE_SECONDS);
+            let with: Vec<&Preset> = options.with.iter().collect();
+            captions.show(
+                subtitles::of_world(&options.presets[preset], &with),
+                0.0,
+                subtitles::WORLD_SECONDS,
+            );
+        }
+        let palette = options
+            .palette
+            .map(|(kind, seed)| Palette::draw(kind, seed));
+        Show {
+            last_look: options.look,
+            options,
+            preset,
+            time: 0.0,
+            slot_start: 0.0,
+            first_world: true,
+            queued: None,
+            turn_start: None,
+            palette,
+            palettes: 1,
+            captions,
+            desk: None,
+            simulation: None,
+            framing: None,
+            frames: 0,
+        }
+    }
+
+    /// The preset playing.
+    pub fn current(&self) -> &Preset {
+        &self.options.presets[self.preset]
+    }
+
+    /// The desk the world covers, once built.
+    pub fn desk(&self) -> Option<&Desk> {
+        self.desk.as_ref()
+    }
+
+    /// The world, once built.
+    pub fn simulation_mut(&mut self) -> Option<&mut Simulation> {
+        self.simulation.as_mut()
+    }
+
+    /// How frames are finished (keys change it).
+    pub fn look_mut(&mut self) -> &mut Look {
+        &mut self.options.look
+    }
+
+    /// Frames drawn.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// The species of `preset`'s world: it, and the `with` ones.
+    fn species(&self, preset: &Preset) -> Vec<(SimulationConfig, usize)> {
+        let with: Vec<&Preset> = self.options.with.iter().collect();
+        fluoddity_core::ecosystem::species(preset, &with)
+    }
+
+    /// A world over `desk`, from the current preset's start (and its slot
+    /// starting again); screen `reference` is the main one (large bodies
+    /// are centred there).
+    pub fn build(&mut self, gpu: &Gpu, desk: Desk, reference: usize) {
+        let preset = self.current().clone();
+        let mut simulation = Simulation::new(
+            &gpu.device,
+            &gpu.queue,
+            &preset.saved.configs[0],
+            preset.saved.world,
+            desk.canvas,
+            desk.entities,
+        );
+        simulation.set_layout(self.options.layout);
+        if !self.options.with.is_empty() || preset.saved.configs.len() > 1 {
+            simulation.set_species(&self.species(&preset), preset.saved.world);
+        }
+        tracing::info!(
+            screens = ?desk.screens,
+            bounds = ?desk.bounds,
+            canvas = ?desk.canvas,
+            entities = desk.entities,
+            preset = preset.name,
+            "world"
+        );
+        self.framing = self.options.framing.map(|mood| {
+            let mut f = Framing::new(&gpu.device, &gpu.queue, &simulation, &desk, mood, reference);
+            f.reset(preset.saved.world.boundary == Boundary::Wrap);
+            f
+        });
+        self.desk = Some(desk);
+        self.simulation = Some(simulation);
+        self.slot_start = self.time;
+        self.turn_start = None;
+    }
+
+    /// Forget the world (its device is gone): the next frame waits for
+    /// [`Show::build`].
+    pub fn drop_world(&mut self) {
+        self.simulation = None;
+        self.framing = None;
+        self.desk = None;
+    }
+
+    /// Play preset `index` (wrapping) from its start, now.
+    fn set_preset(&mut self, index: isize) {
+        let n = self.options.presets.len() as isize;
+        self.preset = index.rem_euclid(n) as usize;
+        self.slot_start = self.time;
+        let preset = self.current().clone();
+        tracing::info!(category = %preset.category, name = %preset.name, "preset");
+        let species = self.species(&preset);
+        if let Some(simulation) = &mut self.simulation {
+            simulation.set_species(&species, preset.saved.world);
+        }
+        if let Some(framing) = &mut self.framing {
+            framing.reset(preset.saved.world.boundary == Boundary::Wrap);
+        }
+        if self.options.title.is_some() {
+            let with: Vec<&Preset> = self.options.with.iter().collect();
+            self.captions.show(
+                subtitles::of_world(&preset, &with),
+                self.time,
+                subtitles::WORLD_SECONDS,
+            );
+        }
+        self.next_palette();
+    }
+
+    /// The next preset, from the next frame (with a page turn).
+    pub fn next(&mut self) {
+        self.queued = Some(self.preset as isize + 1);
+    }
+
+    /// The previous preset, from the next frame (with a page turn).
+    pub fn previous(&mut self) {
+        self.queued = Some(self.preset as isize - 1);
+    }
+
+    /// The world from its start again.
+    pub fn restart(&mut self) {
+        if let Some(simulation) = &mut self.simulation {
+            simulation.reset();
+            tracing::info!("restart");
+        }
+    }
+
+    /// Draw the next palette, when palettes are on.
+    pub fn next_palette(&mut self) {
+        let Some((kind, seed)) = self.options.palette else {
+            return;
+        };
+        let palette = Palette::draw(kind, seed.wrapping_add(self.palettes));
+        self.palettes += 1;
+        tracing::info!(name = palette.name, stops = palette.stops.len(), "palette");
+        self.palette = Some(palette);
+    }
+
+    /// Palettes of `kind` from now on (a fresh seed when they were off),
+    /// starting with the next.
+    pub fn use_palettes(&mut self, kind: Kind, seed: u64) {
+        let seed = self.options.palette.map_or(seed, |(_, s)| s);
+        self.options.palette = Some((kind, seed));
+        self.next_palette();
+    }
+
+    /// The kind of palette in use, if any.
+    pub fn palette_kind(&self) -> Option<Kind> {
+        self.options.palette.map(|(kind, _)| kind)
+    }
+
+    /// Upstream's rainbow from now on.
+    pub fn rainbow(&mut self) {
+        self.options.palette = None;
+        self.palette = None;
+        tracing::info!("rainbow");
+    }
+
+    /// The view of screen `index` (of `size` pixels) on the desk now.
+    fn view(&self, index: usize, size: [u32; 2]) -> Option<View> {
+        let desk = self.desk.as_ref()?;
+        let shift = self.framing.as_ref().map_or([0.0; 2], Framing::shift);
+        Some(View {
+            shift,
+            ..desk.view(index.min(desk.screens.len().saturating_sub(1)), size)
+        })
+    }
+
+    /// One frame on `outputs`, `dt` seconds after the last (the reference
+    /// screen's index on the desk: the captions show there): the next
+    /// world when this one's slot is over or a key asked (each screen's
+    /// last frame kept, to turn away), the first world's fade, the page
+    /// turn, the captions, the framing, one step of the world, and every
+    /// screen drawn. Submitted; the host presents.
+    pub fn frame(&mut self, gpu: &Gpu, outputs: &mut [Output<'_>], reference: usize, dt: f64) {
+        self.time += dt.max(0.0);
+        let many = self.options.presets.len() > 1;
+        let slot = self
+            .options
+            .interval
+            .map(|base| fluoddity_core::showcase::slot(self.current(), base));
+        let due =
+            many && slot.is_some_and(|slot| self.time - self.slot_start >= slot.as_secs_f64());
+        let change = self
+            .queued
+            .take()
+            .or_else(|| due.then_some(self.preset as isize + 1));
+        if let Some(index) = change {
+            if self.simulation.is_some() {
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                for o in outputs.iter_mut() {
+                    if let Some(view) = self.view(o.index, o.display.size()) {
+                        o.display.keep_page(&mut encoder, &view, &self.last_look);
+                    }
+                }
+                gpu.queue.submit([encoder.finish()]);
+                self.turn_start = Some(self.time);
+            }
+            self.set_preset(index);
+            self.first_world = false;
+        }
+        let mut look = self.options.look;
+        if self.first_world {
+            look.brightness *= fluoddity_core::showcase::fade(
+                Duration::from_secs_f64(self.time - self.slot_start),
+                None,
+                self.options.fade,
+            );
+        }
+        self.last_look = look;
+        let turn = self
+            .turn_start
+            .map(|start| ((self.time - start) / TURN_SECONDS) as f32)
+            .filter(|t| *t < 1.0);
+        if turn.is_none() {
+            self.turn_start = None;
+        }
+        let caption = self.captions.at(self.time);
+        if let Some(framing) = &mut self.framing {
+            let dt = if self.options.headless {
+                1.0 / f64::from(self.options.fps.max(1))
+            } else {
+                dt
+            };
+            if let Err(e) = framing.step(&gpu.device, &gpu.queue, dt, self.options.headless) {
+                tracing::warn!(error = %e, "framing");
+            }
+        }
+        let views: Vec<Option<View>> = outputs
+            .iter()
+            .map(|o| self.view(o.index, o.display.size()))
+            .collect();
+        let Some(simulation) = &mut self.simulation else {
+            return;
+        };
+        let mut screens: Vec<Screen<'_>> = outputs
+            .iter_mut()
+            .zip(views)
+            .filter_map(|(o, view)| {
+                o.display.palette.clone_from(&self.palette);
+                o.display.page_turn = turn;
+                let mine = o.index == reference;
+                o.display.set_caption(caption.filter(|_| mine).map(|c| c.0));
+                o.display.subtitle_opacity = caption.filter(|_| mine).map_or(0.0, |c| c.1);
+                Some(Screen {
+                    view: view?,
+                    display: o.display,
+                    target: o.target,
+                })
+            })
+            .collect();
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        frame(
+            &mut encoder,
+            simulation,
+            &mut screens,
+            &look,
+            self.options.steps,
+        );
+        drop(screens);
+        gpu.queue.submit([encoder.finish()]);
+        self.frames += 1;
+        if self.frames.is_multiple_of(600) {
+            tracing::debug!(
+                frames = self.frames,
+                seconds = format_args!("{:.1}", self.time),
+                "running"
+            );
+        }
+    }
+}

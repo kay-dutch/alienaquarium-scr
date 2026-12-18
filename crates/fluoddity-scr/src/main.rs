@@ -5,7 +5,6 @@
 
 mod app;
 mod cli;
-mod framing;
 mod power;
 mod present;
 mod priority;
@@ -21,10 +20,10 @@ use fluoddity_core::ecosystem;
 use fluoddity_core::framing::Mood;
 use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
-use fluoddity_core::subtitles;
 use fluoddity_gpu::display::Mode as ViewMode;
 use fluoddity_gpu::frame::{Screen, frame};
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
+use fluoddity_gpu::show::{Output, Show, ShowOptions};
 use fluoddity_gpu::{Display, Gpu, Offscreen, Simulation};
 
 use cli::{Cli, Mode, ViewArg};
@@ -73,23 +72,6 @@ fn desk(cli: &Cli) -> Desk {
 
 /// The product's name, on the title card.
 pub(crate) const NAME: &str = "Alien Aquarium";
-
-/// The captions at the start of a run of `lead`'s world (with `with`):
-/// the title card, then the world's name.
-pub(crate) fn opening(lead: &Preset, with: &[&Preset]) -> subtitles::Timeline {
-    let mut t = subtitles::Timeline::default();
-    t.show(
-        subtitles::Caption::title(NAME, env!("CARGO_PKG_VERSION")),
-        0.0,
-        subtitles::TITLE_SECONDS,
-    );
-    t.show(
-        subtitles::of_world(lead, with),
-        0.0,
-        subtitles::WORLD_SECONDS,
-    );
-    t
-}
 
 /// A seed from the clock, for what should differ from run to run.
 pub(crate) fn clock_seed() -> u64 {
@@ -282,7 +264,13 @@ fn wait(gpu: &Gpu) -> Result<()> {
 /// `--dump`: run `--seconds` of the preset headless over one screen of
 /// `--size` or the desktop of `--screens` (one simulation, each screen
 /// drawn where it sits), and save the last frame.
-fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()> {
+fn dump(
+    cli: &Cli,
+    playlist: Vec<Preset>,
+    interval: Option<std::time::Duration>,
+    with: &[&Preset],
+    path: &Path,
+) -> Result<()> {
     let scale = cli.scale.clamp(0.25, 8.0);
     let desk = desk(cli);
     let px = |v: f64| (v * scale).round() as i64;
@@ -293,9 +281,9 @@ fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()>
     let settings = cli.settings(Settings::default());
     let fps = cli.fps.unwrap_or(30);
     let frames = (cli.seconds * f64::from(fps)).round().max(1.0) as u32;
-    let look = cli.look();
     tracing::info!(
-        preset = preset.name,
+        presets = playlist.len(),
+        first = playlist[0].name,
         canvas = ?desk.canvas,
         entities = desk.entities,
         screens = desk.screens.len(),
@@ -305,88 +293,61 @@ fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()>
     );
 
     let gpu = Gpu::headless()?;
-    let mut simulation = Simulation::new(
-        &gpu.device,
-        &gpu.queue,
-        &preset.saved.configs[0],
-        preset.saved.world,
-        desk.canvas,
-        desk.entities,
-    );
-    simulation.set_layout(cli.layout.into());
-    if !with.is_empty() || preset.saved.configs.len() > 1 {
-        simulation.set_species(&ecosystem::species(preset, with), preset.saved.world);
-    }
-    let mut outputs: Vec<(Display, Offscreen, [u32; 2], [usize; 2])> = desk
+    let mut outputs: Vec<(Display, Offscreen, [usize; 2])> = desk
         .screens
         .iter()
         .map(|r| {
             let size = [px(r.w).max(1) as u32, px(r.h).max(1) as u32];
             let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
             display.mode = view_mode(cli);
-            display.palette =
-                palette_choice(&settings, cli).map(|(kind, seed)| Palette::draw(kind, seed));
             let at = [px(r.x - b.x) as usize, px(r.y - b.y) as usize];
-            (display, Offscreen::new(&gpu, size), size, at)
+            (display, Offscreen::new(&gpu, size), at)
         })
         .collect();
-
-    let mut framing = framing_mood(&settings).map(|mood| {
-        let mut f = framing::Framing::new(&gpu.device, &gpu.queue, &simulation, &desk, mood);
-        f.reset(preset.saved.world.boundary == fluoddity_core::config::Boundary::Wrap);
-        f
+    let mut show = Show::new(ShowOptions {
+        presets: playlist,
+        preset: 0,
+        interval,
+        fade: secs(cli.fade).unwrap_or_default(),
+        palette: palette_choice(&settings, cli),
+        framing: framing_mood(&settings),
+        with: with.iter().map(|p| (*p).clone()).collect(),
+        title: settings
+            .subtitles
+            .then(|| (NAME.to_owned(), env!("CARGO_PKG_VERSION").to_owned())),
+        look: cli.look(),
+        steps: cli.steps,
+        layout: cli.layout.into(),
+        fps,
+        texel: cli.texel,
+        headless: true,
     });
-
-    let captions = settings.subtitles.then(|| opening(preset, with));
-    let mut shown: Option<subtitles::Caption> = None;
+    show.build(&gpu, desk, 0);
 
     let started = Instant::now();
-    for frame_no in 0..frames {
-        if let Some(captions) = &captions {
-            let t = f64::from(frame_no + 1) / f64::from(fps);
-            let now = captions.at(t);
-            if now.map(|n| n.0) != shown.as_ref() {
-                shown = now.map(|n| n.0.clone());
-                outputs[0].0.set_caption(shown.as_ref());
-            }
-            outputs[0].0.subtitle_opacity = now.map_or(0.0, |n| n.1);
-        }
-        let shift = match &mut framing {
-            Some(f) => {
-                f.step(&gpu.device, &gpu.queue, 1.0 / f64::from(fps), true)?;
-                f.shift()
-            }
-            None => [0.0; 2],
-        };
-        let mut screens: Vec<Screen<'_>> = outputs
+    for _ in 0..frames {
+        let mut list: Vec<Output<'_>> = outputs
             .iter_mut()
             .enumerate()
-            .map(|(i, (display, target, size, _))| Screen {
+            .map(|(index, (display, target, _))| Output {
                 display,
-                view: fluoddity_core::display::View {
-                    shift,
-                    ..desk.view(i, *size)
-                },
                 target: target.view(),
+                index,
             })
             .collect();
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        frame(
-            &mut encoder,
-            &mut simulation,
-            &mut screens,
-            &look,
-            cli.steps,
-        );
-        gpu.queue.submit([encoder.finish()]);
+        show.frame(&gpu, &mut list, 0, 1.0 / f64::from(fps));
+        drop(list);
         wait(&gpu)?;
     }
     let ms = started.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
 
     let mut picture = vec![0u8; width as usize * height as usize * 4];
-    for (_, target, size, at) in &outputs {
+    for (display, target, at) in &outputs {
         let rgba = target.read(&gpu)?;
-        for (y, row) in rgba.chunks_exact(size[0] as usize * 4).enumerate() {
+        for (y, row) in rgba
+            .chunks_exact(display.size()[0] as usize * 4)
+            .enumerate()
+        {
             let start = ((at[1] + y) * width as usize + at[0]) * 4;
             let end = (start + row.len()).min(picture.len());
             picture[start..end].copy_from_slice(&row[..end - start]);
@@ -566,7 +527,25 @@ fn main() -> Result<()> {
             tracing::info!("no settings yet");
             Ok(())
         }
-        Mode::Dump { path } => dump(&cli, &presets[index], &with, &path),
+        Mode::Dump { path } => {
+            // `--only`: those in turn on the interval (a page turn to look
+            // at); else the one preset.
+            let playlist: Vec<Preset> = match &cli.only {
+                Some(names) => names
+                    .iter()
+                    .map(|n| {
+                        presets
+                            .iter()
+                            .find(|p| p.name.eq_ignore_ascii_case(n))
+                            .cloned()
+                            .with_context(|| format!("no preset {n:?} (see --list)"))
+                    })
+                    .collect::<Result<_>>()?,
+                None => vec![presets[index].clone()],
+            };
+            let interval = cli.interval.and_then(secs).filter(|_| playlist.len() > 1);
+            dump(&cli, playlist, interval, &with, &path)
+        }
         Mode::Bench(frames) => bench(&cli, &presets[index], frames),
         Mode::Survey { dir } => {
             let chosen: Vec<&Preset> = match &cli.only {
@@ -632,22 +611,27 @@ fn main() -> Result<()> {
             };
             app::run(app::Options {
                 mode,
-                look: cli.look(),
+                show: ShowOptions {
+                    presets,
+                    preset: index,
+                    interval,
+                    fade: secs(cli.fade).unwrap_or_default(),
+                    palette: palette_choice(&settings, &cli),
+                    framing: framing_mood(&settings),
+                    with: with.iter().map(|p| (*p).clone()).collect(),
+                    title: settings
+                        .subtitles
+                        .then(|| (NAME.to_owned(), env!("CARGO_PKG_VERSION").to_owned())),
+                    look: cli.look(),
+                    steps: cli.steps,
+                    layout: cli.layout.into(),
+                    fps: settings.fps,
+                    texel: cli.texel,
+                    headless: false,
+                },
                 view: view_mode(&cli),
-                steps: cli.steps,
-                layout: cli.layout.into(),
-                fps: settings.fps,
-                texel: cli.texel,
                 exit_after: cli.exit_after(),
                 size: cli.size,
-                preset: index,
-                presets,
-                interval,
-                fade: secs(cli.fade).unwrap_or_default(),
-                palette: palette_choice(&settings, &cli),
-                framing: framing_mood(&settings),
-                with: with.iter().map(|p| (*p).clone()).collect(),
-                subtitles: settings.subtitles,
                 monitors: settings.monitors.clone(),
             })
         }

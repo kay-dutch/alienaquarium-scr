@@ -254,9 +254,25 @@ pub struct Display {
     subtitle_layout: wgpu::BindGroupLayout,
     subtitle_uniforms: wgpu::Buffer,
     subtitle: Option<(wgpu::BindGroup, [u32; 2])>,
+    /// The caption `subtitle` holds.
+    caption: Option<fluoddity_core::subtitles::Caption>,
     /// The caption's opacity this frame, 0..1.
     pub subtitle_opacity: f32,
+
+    /// Ours: the page turn between worlds (`pageTurn.wgsl`): the old
+    /// world's last frame (the sheet) and its group.
+    page_pipeline: wgpu::RenderPipeline,
+    page_layout: wgpu::BindGroupLayout,
+    page_uniforms: wgpu::Buffer,
+    page: Option<(Target, wgpu::BindGroup)>,
+    /// How far the page has turned, 0..1; none: no page.
+    pub page_turn: Option<f32>,
+    /// The target format (the sheet is drawn in it).
+    format: wgpu::TextureFormat,
 }
+
+/// The page turn's cylinder radius, as a share of the screen's diagonal.
+const PAGE_RADIUS: f32 = 0.06;
 
 /// Premultiplied "over" blending: the caption's colour plus what shows
 /// through it.
@@ -273,8 +289,9 @@ const OVER: wgpu::BlendState = wgpu::BlendState {
     },
 };
 
-/// The caption's letter size, as a share of the screen's height.
-const CAPTION_SIZE: f32 = 0.045;
+/// The caption's letter size, as a share of the screen's height (the
+/// owner: 4.5 % rendered names too big, "10 % smaller").
+const CAPTION_SIZE: f32 = 0.0405;
 /// The caption's widest, as a share of the screen's width.
 const CAPTION_WIDTH: f32 = 0.9;
 /// The caption's baseline region: its bottom this share of the height up
@@ -321,6 +338,27 @@ impl Display {
             Some(OVER),
         );
         let subtitle_uniforms = uniforms(device, "subtitle uniforms", 32);
+
+        // Ours: the page turn.
+        let page_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("page turn"),
+            entries: &[
+                uniform_entry(0, fragment, None),
+                texture(1, fragment),
+                sampler(2, fragment),
+            ],
+        });
+        let module = shader(device, "pageTurn", shaders::PAGE_TURN);
+        let page_pipeline = pipeline(
+            device,
+            "page turn",
+            &[&page_layout],
+            &module,
+            "vs_main",
+            format,
+            Some(OVER),
+        );
+        let page_uniforms = uniforms(device, "page turn uniforms", 32);
 
         // Particles.
         let particle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -609,7 +647,14 @@ impl Display {
             subtitle_layout,
             subtitle_uniforms,
             subtitle: None,
+            caption: None,
             subtitle_opacity: 0.0,
+            page_pipeline,
+            page_layout,
+            page_uniforms,
+            page: None,
+            page_turn: None,
+            format,
             samples_taken: 0,
             direct: true,
             particle_pipeline,
@@ -793,6 +838,19 @@ impl Display {
         if self.samples_taken == 0 {
             return;
         }
+        self.assemble(encoder, target, view, look);
+        self.draw_page(encoder, target);
+        self.draw_subtitle(encoder, target);
+    }
+
+    /// The frame rendered so far, bloomed and tone-mapped into `target`.
+    fn assemble(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        view: &View,
+        look: &Look,
+    ) {
         let bloomed = look.bloom && look.bloom_intensity > 0.0;
         if bloomed {
             self.bloom(encoder, look);
@@ -812,13 +870,83 @@ impl Display {
             &[(&self.assembly_uniform_group, &[]), (textures, &[])],
             1,
         );
-        self.draw_subtitle(encoder, target);
+    }
+
+    /// Keep the last frame (as it was presented, without its caption) as
+    /// the sheet a page turn lifts off; the caller submits before the next
+    /// frame begins.
+    pub fn keep_page(&mut self, encoder: &mut wgpu::CommandEncoder, view: &View, look: &Look) {
+        if self.samples_taken == 0 {
+            return;
+        }
+        // A display keeps its size (a resize makes a new one): the sheet is
+        // made once.
+        let (sheet, group) = self.page.take().unwrap_or_else(|| {
+            let sheet = target(&self.device, "page", self.size, self.format);
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("page turn"),
+                layout: &self.page_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.page_uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&sheet.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            (sheet, group)
+        });
+        self.assemble(encoder, &sheet.view, view, look);
+        self.page = Some((sheet, group));
+    }
+
+    /// The sheet over `target`, turned `page_turn` of the way: its corner
+    /// lifted at the bottom left, rolling toward the top right.
+    fn draw_page(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        let (Some((_, group)), Some(turn)) = (&self.page, self.page_turn) else {
+            return;
+        };
+        if turn >= 1.0 {
+            return;
+        }
+        let [w, h] = self.size.map(|v| v as f32);
+        let diagonal = w.hypot(h).max(1.0);
+        let dir = [w / diagonal, -h / diagonal];
+        let radius = PAGE_RADIUS * diagonal;
+        // From before the corner to past the far one, cylinder and all.
+        let t = turn.clamp(0.0, 1.0);
+        let eased = t * t * (3.0 - 2.0 * t);
+        let fold = eased * (diagonal + 2.0 * radius);
+        let values = [w, h, 0.0, h, dir[0], dir[1], fold, radius];
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        self.queue.write_buffer(&self.page_uniforms, 0, &bytes);
+        draw(
+            encoder,
+            "page turn",
+            target,
+            wgpu::LoadOp::Load,
+            &self.page_pipeline,
+            &[(group, &[])],
+            1,
+        );
     }
 
     /// Show `caption` from the next frame (rasterised for this screen:
-    /// letters [`CAPTION_SIZE`] of its height, narrowed to fit), or none.
+    /// letters [`CAPTION_SIZE`] of its height, narrowed to fit), or none;
+    /// the one it holds already costs nothing.
     pub fn set_caption(&mut self, caption: Option<&fluoddity_core::subtitles::Caption>) {
         use fluoddity_core::subtitles::rasterise;
+        if self.caption.as_ref() == caption {
+            return;
+        }
+        self.caption = caption.cloned();
         self.subtitle = None;
         let Some(caption) = caption else { return };
         let mut size = (self.size[1] as f32 * CAPTION_SIZE).max(12.0);

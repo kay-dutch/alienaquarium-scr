@@ -1,11 +1,11 @@
-//! Framing in the saver: count the particles every few seconds (on the
+//! Framing on the GPU: count the particles every few seconds (on the
 //! GPU, read back without stalling), find the heaviest bodies, and ease
 //! the world's shift to put them on the thirds (`fluoddity_core::framing`).
 
+use crate::{Probe, Simulation};
 use anyhow::Result;
 use fluoddity_core::desk::Desk;
 use fluoddity_core::framing::{self, Framer, Mood, Point};
-use fluoddity_gpu::{Probe, Simulation};
 
 /// Seconds between counts.
 const PROBE_SECONDS: f64 = 4.0;
@@ -27,17 +27,22 @@ pub struct Framing {
 }
 
 impl Framing {
-    /// The framing of `simulation`'s world over `desk`, preferring `mood`.
+    /// The framing of `simulation`'s world over `desk`, preferring `mood`,
+    /// large bodies centred on screen `reference` (the main one).
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         simulation: &Simulation,
         desk: &Desk,
         mood: Mood,
+        reference: usize,
     ) -> Framing {
         let grid = desk.canvas.map(|c| (c / CELL).max(1));
         Framing {
-            framer: Framer::new(fluoddity_core::sizing::world_half_extent(desk.canvas)),
+            framer: Framer::new(
+                fluoddity_core::sizing::world_half_extent(desk.canvas),
+                framing::centre(desk, reference),
+            ),
             points: framing::points(desk, mood),
             probe: Probe::new(device, queue, simulation, grid),
             entities: desk.entities,
@@ -48,7 +53,7 @@ impl Framing {
 
     /// A new world starts: no shift; framed only when it wraps.
     pub fn reset(&mut self, wrap: bool) {
-        self.framer = Framer::new(self.framer.half);
+        self.framer = Framer::new(self.framer.half, self.framer.centre);
         self.wrap = wrap;
         self.until_probe = PROBE_SECONDS;
     }
@@ -75,9 +80,10 @@ impl Framing {
             let aim = self.framer.aim(&focuses, &self.points);
             tracing::debug!(
                 ?aim,
-                point = ?self.framer.point(),
+                spot = ?self.framer.spot(),
                 target = ?self.framer.target,
                 bodies = focuses.len(),
+                share = format_args!("{:.3}", focuses.first().map_or(0.0, |f| f.share)),
                 "framing"
             );
         }
