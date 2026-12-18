@@ -152,6 +152,11 @@ pub struct Cli {
     #[arg(long, value_delimiter = ',', value_name = "NAME,...")]
     pub from: Option<Vec<String>>,
 
+    /// With --search: candidates are ecosystems, two of the `--from`
+    /// presets in one world (the first's), instead of new rules.
+    #[arg(long)]
+    pub pairs: bool,
+
     /// With --search: the share of fresh rules (the rest are mutants).
     #[arg(long, default_value_t = 0.5, value_name = "0-1")]
     pub fresh: f64,

@@ -433,7 +433,7 @@ impl App {
             desk.entities,
         );
         simulation.set_layout(self.options.layout);
-        if !self.options.with.is_empty() {
+        if !self.options.with.is_empty() || preset.saved.configs.len() > 1 {
             simulation.set_species(&self.species(preset), preset.saved.world);
         }
         tracing::info!(

@@ -179,6 +179,27 @@ fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
     let candidates: Vec<Preset> = (0..cli.candidates)
         .map(|i| {
             let parent = parents[rng.below(parents.len())];
+            if cli.pairs {
+                // Another parent: a different species.
+                let mut other = parents[rng.below(parents.len())];
+                for _ in 0..8 {
+                    if other.name != parent.name || parents.len() < 2 {
+                        break;
+                    }
+                    other = parents[rng.below(parents.len())];
+                }
+                let saved = ecosystem::pair(parent, other);
+                let name = format!("e{}-{i:04}-{}+{}", cli.seed, parent.name, other.name);
+                let json =
+                    serde_json::to_string_pretty(&fluoddity_core::preset::to_document(&saved))?;
+                std::fs::write(out.join(format!("{name}.json")), json)
+                    .with_context(|| format!("writing {name}.json"))?;
+                return Ok(Preset {
+                    category: "Found".to_owned(),
+                    name,
+                    saved,
+                });
+            }
             let kind = if rng.unit() < cli.fresh {
                 Kind::Fresh
             } else {
@@ -261,7 +282,7 @@ fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()>
         desk.entities,
     );
     simulation.set_layout(cli.layout.into());
-    if !with.is_empty() {
+    if !with.is_empty() || preset.saved.configs.len() > 1 {
         simulation.set_species(&ecosystem::species(preset, with), preset.saved.world);
     }
     let mut outputs: Vec<(Display, Offscreen, [u32; 2], [usize; 2])> = desk
