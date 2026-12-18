@@ -75,6 +75,8 @@ pub struct Options {
     pub framing: Option<Mood>,
     /// Other species in every preset's world.
     pub with: Vec<Preset>,
+    /// Captions: the name at the start, each world's as it begins.
+    pub subtitles: bool,
 }
 
 /// Where a window's screen sits on the desk.
@@ -137,6 +139,10 @@ pub struct App {
     palettes: u64,
     /// The world's framing (built with the world).
     framing: Option<Framing>,
+    /// The captions (clock: `started`), and the one the first screen's
+    /// display holds.
+    captions: fluoddity_core::subtitles::Timeline,
+    shown: Option<fluoddity_core::subtitles::Caption>,
     /// Shared with the pacing thread.
     pace: Arc<Pace>,
     frames: u64,
@@ -500,6 +506,9 @@ impl App {
         );
         display.mode = self.options.view;
         display.palette = self.palette.clone();
+        if self.screens.is_empty() {
+            self.shown = None;
+        }
         self.screens.push(Screen {
             window,
             surface,
@@ -539,6 +548,13 @@ impl App {
         }
         if let Some(framing) = &mut self.framing {
             framing.reset(preset.saved.world.boundary == Boundary::Wrap);
+        }
+        if self.options.subtitles {
+            let with: Vec<&Preset> = self.options.with.iter().collect();
+            let caption = fluoddity_core::subtitles::of_world(preset, &with);
+            let now = self.started.elapsed().as_secs_f64();
+            self.captions
+                .show(caption, now, fluoddity_core::subtitles::WORLD_SECONDS);
         }
         self.next_palette();
     }
@@ -670,6 +686,16 @@ impl App {
         else {
             return;
         };
+        // The captions, on the first screen.
+        let now = self.started.elapsed().as_secs_f64();
+        let caption = self.captions.at(now);
+        if let Some(first) = self.screens.first_mut() {
+            if caption.map(|c| c.0) != self.shown.as_ref() {
+                self.shown = caption.map(|c| c.0.clone());
+                first.display.set_caption(self.shown.as_ref());
+            }
+            first.display.subtitle_opacity = caption.map_or(0.0, |c| c.1);
+        }
         let shift = match &mut self.framing {
             Some(framing) => {
                 let dt = 1.0 / f64::from(self.options.fps.max(1));
@@ -972,6 +998,10 @@ impl ApplicationHandler<Tick> for App {
                     );
                     screen.display.mode = mode;
                     screen.display.palette = palette;
+                    if i == 0 {
+                        // The new display has no caption yet.
+                        self.shown = None;
+                    }
                 }
             }
             WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
@@ -1148,6 +1178,12 @@ pub fn run(options: Options) -> Result<()> {
             })
             .context("starting the pacing thread")?;
     }
+    let captions = if options.subtitles {
+        let with: Vec<&Preset> = options.with.iter().collect();
+        crate::opening(&options.presets[options.preset], &with)
+    } else {
+        fluoddity_core::subtitles::Timeline::default()
+    };
     let palette = options
         .palette
         .map(|(kind, seed)| Palette::draw(kind, seed));
@@ -1156,6 +1192,8 @@ pub fn run(options: Options) -> Result<()> {
         palette,
         palettes: 1,
         framing: None,
+        captions,
+        shown: None,
         options,
         instance: fluoddity_gpu::gpu::instance(),
         gpu: None,

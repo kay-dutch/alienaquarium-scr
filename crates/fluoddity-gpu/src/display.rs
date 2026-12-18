@@ -247,7 +247,39 @@ pub struct Display {
     /// The bloom's stand-in when bloom is off, and the painted field's
     /// (the overlays never sample it); held for the groups above.
     _dummies: [Target; 2],
+
+    /// Ours: the caption laid over the frame (`subtitle.wgsl`), its group
+    /// and size in pixels, and how opaque it shows (0: not drawn).
+    subtitle_pipeline: wgpu::RenderPipeline,
+    subtitle_layout: wgpu::BindGroupLayout,
+    subtitle_uniforms: wgpu::Buffer,
+    subtitle: Option<(wgpu::BindGroup, [u32; 2])>,
+    /// The caption's opacity this frame, 0..1.
+    pub subtitle_opacity: f32,
 }
+
+/// Premultiplied "over" blending: the caption's colour plus what shows
+/// through it.
+const OVER: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
+/// The caption's letter size, as a share of the screen's height.
+const CAPTION_SIZE: f32 = 0.045;
+/// The caption's widest, as a share of the screen's width.
+const CAPTION_WIDTH: f32 = 0.9;
+/// The caption's baseline region: its bottom this share of the height up
+/// from the screen's bottom.
+const CAPTION_BOTTOM: f32 = 0.08;
 
 impl Display {
     /// A display of `size` pixels presenting into `format` (a non-sRGB
@@ -268,6 +300,27 @@ impl Display {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+
+        // Ours: the caption overlay.
+        let subtitle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("subtitle"),
+            entries: &[
+                uniform_entry(0, vertex_fragment, None),
+                texture(1, fragment),
+                sampler(2, fragment),
+            ],
+        });
+        let module = shader(device, "subtitle", shaders::SUBTITLE);
+        let subtitle_pipeline = pipeline(
+            device,
+            "subtitle",
+            &[&subtitle_layout],
+            &module,
+            "vs_main",
+            format,
+            Some(OVER),
+        );
+        let subtitle_uniforms = uniforms(device, "subtitle uniforms", 32);
 
         // Particles.
         let particle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -552,6 +605,11 @@ impl Display {
             hdr,
             accum,
             sampler: sampler_,
+            subtitle_pipeline,
+            subtitle_layout,
+            subtitle_uniforms,
+            subtitle: None,
+            subtitle_opacity: 0.0,
             samples_taken: 0,
             direct: true,
             particle_pipeline,
@@ -752,6 +810,112 @@ impl Display {
             BLACK,
             &self.assembly_pipeline,
             &[(&self.assembly_uniform_group, &[]), (textures, &[])],
+            1,
+        );
+        self.draw_subtitle(encoder, target);
+    }
+
+    /// Show `caption` from the next frame (rasterised for this screen:
+    /// letters [`CAPTION_SIZE`] of its height, narrowed to fit), or none.
+    pub fn set_caption(&mut self, caption: Option<&fluoddity_core::subtitles::Caption>) {
+        use fluoddity_core::subtitles::rasterise;
+        self.subtitle = None;
+        let Some(caption) = caption else { return };
+        let mut size = (self.size[1] as f32 * CAPTION_SIZE).max(12.0);
+        let Some(mut image) = rasterise(caption, size) else {
+            return;
+        };
+        let widest = self.size[0] as f32 * CAPTION_WIDTH;
+        if image.width as f32 > widest {
+            size *= widest / image.width as f32;
+            let Some(narrower) = rasterise(caption, size) else {
+                return;
+            };
+            image = narrower;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("caption"),
+            size: wgpu::Extent3d {
+                width: image.width,
+                height: image.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            &image.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(image.width * 4),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: image.width,
+                height: image.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("subtitle"),
+            layout: &self.subtitle_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.subtitle_uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        self.subtitle = Some((group, [image.width, image.height]));
+    }
+
+    /// The caption over `target`, centred low, pixel for pixel.
+    fn draw_subtitle(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        let Some((group, [w, h])) = &self.subtitle else {
+            return;
+        };
+        if self.subtitle_opacity <= 0.0 {
+            return;
+        }
+        let [sw, sh] = self.size.map(|v| v as f32);
+        let x0 = ((sw - *w as f32) / 2.0).floor();
+        let bottom = (sh * (1.0 - CAPTION_BOTTOM)).floor();
+        let top = bottom - *h as f32;
+        let clip_x = |x: f32| x / sw * 2.0 - 1.0;
+        let clip_y = |y: f32| 1.0 - y / sh * 2.0;
+        let values = [
+            clip_x(x0),
+            clip_y(bottom),
+            clip_x(x0 + *w as f32),
+            clip_y(top),
+            self.subtitle_opacity.clamp(0.0, 1.0),
+            0.0,
+            0.0,
+            0.0,
+        ];
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        self.queue.write_buffer(&self.subtitle_uniforms, 0, &bytes);
+        draw(
+            encoder,
+            "subtitle",
+            target,
+            wgpu::LoadOp::Load,
+            &self.subtitle_pipeline,
+            &[(group, &[])],
             1,
         );
     }

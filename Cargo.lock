@@ -534,6 +534,7 @@ dependencies = [
 name = "fluoddity-core"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "serde_json",
  "thiserror 2.0.21",
 ]

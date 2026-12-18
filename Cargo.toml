@@ -22,6 +22,7 @@ bytemuck = { version = "1", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 tracing = "0.1"
+ab_glyph = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std", "tracing-log"] }
 
 [workspace.lints.rust]

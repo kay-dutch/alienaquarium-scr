@@ -175,6 +175,10 @@ pub struct Cli {
     )]
     pub at: Vec<f64>,
 
+    /// No captions (the name at the start, each world's as it begins).
+    #[arg(long)]
+    pub no_subtitles: bool,
+
     /// Other species to put in each preset's world (names, any case):
     /// they share it, the preset's world settings lead.
     #[arg(long, value_delimiter = ',', value_name = "NAME,...")]

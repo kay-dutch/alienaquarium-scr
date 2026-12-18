@@ -21,6 +21,7 @@ use fluoddity_core::ecosystem;
 use fluoddity_core::framing::Mood;
 use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
+use fluoddity_core::subtitles;
 use fluoddity_gpu::display::Mode as ViewMode;
 use fluoddity_gpu::frame::{Screen, frame};
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
@@ -67,6 +68,26 @@ fn desk(cli: &Cli) -> Desk {
         )],
     };
     Desk::new(screens, cli.texel)
+}
+
+/// The product's name, on the title card.
+pub(crate) const NAME: &str = "Alien Aquarium";
+
+/// The captions at the start of a run of `lead`'s world (with `with`):
+/// the title card, then the world's name.
+pub(crate) fn opening(lead: &Preset, with: &[&Preset]) -> subtitles::Timeline {
+    let mut t = subtitles::Timeline::default();
+    t.show(
+        subtitles::Caption::title(NAME, env!("CARGO_PKG_VERSION")),
+        0.0,
+        subtitles::TITLE_SECONDS,
+    );
+    t.show(
+        subtitles::of_world(lead, with),
+        0.0,
+        subtitles::WORLD_SECONDS,
+    );
+    t
 }
 
 /// A seed from the clock, for what should differ from run to run.
@@ -304,8 +325,20 @@ fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()>
         f
     });
 
+    let captions = (!cli.no_subtitles).then(|| opening(preset, with));
+    let mut shown: Option<subtitles::Caption> = None;
+
     let started = Instant::now();
-    for _ in 0..frames {
+    for frame_no in 0..frames {
+        if let Some(captions) = &captions {
+            let t = f64::from(frame_no + 1) / f64::from(cli.fps);
+            let now = captions.at(t);
+            if now.map(|n| n.0) != shown.as_ref() {
+                shown = now.map(|n| n.0.clone());
+                outputs[0].0.set_caption(shown.as_ref());
+            }
+            outputs[0].0.subtitle_opacity = now.map_or(0.0, |n| n.1);
+        }
         let shift = match &mut framing {
             Some(f) => {
                 f.step(&gpu.device, &gpu.queue, 1.0 / f64::from(cli.fps), true)?;
@@ -591,6 +624,7 @@ fn main() -> Result<()> {
                 palette: palette_choice(&cli),
                 framing: framing_mood(&cli),
                 with: with.iter().map(|p| (*p).clone()).collect(),
+                subtitles: !cli.no_subtitles,
             })
         }
     }
