@@ -26,6 +26,8 @@ use fluoddity_gpu::{Display, Gpu, Offscreen, Simulation};
 const CELL: u32 = 4;
 /// Seconds over which bodies are followed.
 const TRACK_SECONDS: f64 = 0.5;
+/// Seconds over which a frame's drift (slow change of shape) is measured.
+const DRIFT_SECONDS: f64 = 5.0;
 /// Probe downsampling of the frame.
 const PROBE_FACTOR: usize = 4;
 
@@ -103,7 +105,7 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
     let mut csv = String::from(
         "category,preset,seconds,fill,blowout,motion,structure,verdict,frame_score,\
          bodies,bound,largest,persistence,speed,compactness,creature_score,\
-         colour,detail,big,nuclei,taste,taste_score\n",
+         colour,detail,big,nuclei,taste,taste_score,drift\n",
     );
     let started = Instant::now();
     for preset in presets {
@@ -114,6 +116,20 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
         for &seconds in &options.at {
             let at = (seconds * f64::from(options.fps)).round().max(2.0) as u32;
             let track_from = at.saturating_sub(track_frames).max(1);
+            // The frame DRIFT_SECONDS before, for drift.
+            let early_at = at
+                .saturating_sub((DRIFT_SECONDS * f64::from(options.fps)) as u32)
+                .max(1)
+                .min(track_from);
+            advance(
+                &gpu,
+                &mut simulation,
+                options.steps,
+                &mut frame_no,
+                early_at,
+            )?;
+            let early = render(&gpu, &mut simulation, &mut display, &target, &view, options)?;
+            frame_no += 1;
             advance(
                 &gpu,
                 &mut simulation,
@@ -134,7 +150,7 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
                 options.pixels[1] as usize,
                 PROBE_FACTOR,
             );
-            let fs = metrics::frame_stats(&probe, Some(&before));
+            let fs = metrics::frame_stats(&probe, Some(&before), Some(&early));
             let tracks = metrics::track(
                 &a.segments,
                 &a.density.cell_of,
@@ -227,7 +243,7 @@ fn row(
     let _ = writeln!(
         csv,
         "{},{},{},{:.4},{:.4},{:.5},{:.4},{:?},{:.4},{},{:.4},{:.4},{:.4},{:.3},{:.4},{:.4},\
-         {:.1},{:.3},{},{:.2},{:.4},{:.4}",
+         {:.1},{:.3},{},{:.2},{:.4},{:.4},{:.4}",
         preset.category,
         preset.name,
         seconds,
@@ -249,7 +265,8 @@ fn row(
         b.big,
         b.nuclei,
         b.taste,
-        metrics::taste_score(f, b, colour, detail)
+        metrics::taste_score(f, b, colour, detail),
+        f.drift
     );
 }
 

@@ -97,6 +97,10 @@ pub struct FrameStats {
     pub motion: f32,
     /// Lag-1 spatial correlation of luminance (right and down neighbours).
     pub structure: f32,
+    /// Mean absolute luminance change from a probe some seconds earlier,
+    /// on 4×4 blocks (shimmer averages out), over the lit share (0 without
+    /// one): slow change of shape that `motion` misses.
+    pub drift: f32,
     /// The verdict.
     pub verdict: Verdict,
     /// mino.mobi's score: 0 to 1.
@@ -136,8 +140,15 @@ fn bump(x: f32, lo: f32, hi: f32) -> f32 {
     4.0 * t * (1.0 - t)
 }
 
-/// The frame measures of `probe`, with `previous` (same size) for motion.
-pub fn frame_stats(probe: &Probe, previous: Option<&Probe>) -> FrameStats {
+/// Drift (over about 5 seconds) up to which a frame that barely moves
+/// frame to frame counts as frozen. Measured on the shipped presets: the
+/// static grids drift 0.014-0.023 (TheWeave, Q-tips), slow organisms 0.034
+/// and up (Glyphy, NegativeSpace 0.044, Chainlink, Starcrossed 0.2).
+pub const FROZEN_DRIFT: f32 = 0.03;
+
+/// The frame measures of `probe`, with `previous` (same size, the frame
+/// before) for motion and `earlier` (seconds before) for drift.
+pub fn frame_stats(probe: &Probe, previous: Option<&Probe>, earlier: Option<&Probe>) -> FrameStats {
     let n = probe.luma.len().max(1) as f32;
     let fill = probe.luma.iter().filter(|&&l| l > LIT).count() as f32 / n;
     let blowout = probe.luma.iter().filter(|&&l| l > SATURATED).count() as f32 / n;
@@ -150,6 +161,29 @@ pub fn frame_stats(probe: &Probe, previous: Option<&Probe>) -> FrameStats {
                 .map(|(a, b)| (a - b).abs())
                 .sum::<f32>()
                 / n
+        });
+    // On 4×4 blocks of the probe: particles shimmering inside a shape that
+    // stays put average out; a shape that changes does not.
+    let coarse = |p: &Probe| {
+        let (cw, ch) = (p.width / 4, p.height / 4);
+        let mut out = vec![0f32; cw * ch];
+        for (i, o) in out.iter_mut().enumerate() {
+            let (cx, cy) = (i % cw, i / cw);
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    *o += p.luma[(cy * 4 + dy) * p.width + cx * 4 + dx] / 16.0;
+                }
+            }
+        }
+        out
+    };
+    let drift = earlier
+        .filter(|p| p.luma.len() == probe.luma.len())
+        .map_or(0.0, |p| {
+            let (a, b) = (coarse(p), coarse(probe));
+            a.iter().zip(&b).map(|(x, y)| (x - y).abs()).sum::<f32>()
+                / a.len().max(1) as f32
+                / fill.max(0.02)
         });
     let (w, h) = (probe.width, probe.height);
     let at = |x: usize, y: usize| probe.luma[y * w + x];
@@ -164,7 +198,7 @@ pub fn frame_stats(probe: &Probe, previous: Option<&Probe>) -> FrameStats {
         Verdict::Dead
     } else if blowout > 0.4 {
         Verdict::BlownOut
-    } else if motion < 0.0015 && fill > 0.03 && previous.is_some() {
+    } else if motion < 0.0015 && fill > 0.03 && previous.is_some() && drift <= FROZEN_DRIFT {
         Verdict::Frozen
     } else if fill < 0.05 {
         Verdict::Sparse
@@ -182,6 +216,7 @@ pub fn frame_stats(probe: &Probe, previous: Option<&Probe>) -> FrameStats {
         blowout,
         motion,
         structure,
+        drift,
         verdict,
         score,
     }
@@ -751,9 +786,9 @@ mod tests {
     #[test]
     fn verdicts_tell_the_cases_apart() {
         let black = probe(64, 64, |_, _| 0.0);
-        assert_eq!(frame_stats(&black, None).verdict, Verdict::Dead);
+        assert_eq!(frame_stats(&black, None, None).verdict, Verdict::Dead);
         let white = probe(64, 64, |_, _| 1.0);
-        assert_eq!(frame_stats(&white, None).verdict, Verdict::BlownOut);
+        assert_eq!(frame_stats(&white, None, None).verdict, Verdict::BlownOut);
         // A smooth blob covering about a fifth of the frame.
         let blob = |dx: f32| {
             probe(64, 64, move |x, y| {
@@ -761,9 +796,14 @@ mod tests {
                 (0.8 * (-(u * u + v * v) / 200.0).exp()).min(0.9)
             })
         };
-        let still = frame_stats(&blob(0.0), Some(&blob(0.0)));
+        let still = frame_stats(&blob(0.0), Some(&blob(0.0)), Some(&blob(0.0)));
         assert_eq!(still.verdict, Verdict::Frozen);
-        let moving = frame_stats(&blob(2.0), Some(&blob(0.0)));
+        // The same frame-to-frame stillness, but the shape has moved over
+        // the seconds before: slow, not frozen.
+        let slow = frame_stats(&blob(0.0), Some(&blob(0.0)), Some(&blob(8.0)));
+        assert!(slow.drift > FROZEN_DRIFT, "{slow:?}");
+        assert_eq!(slow.verdict, Verdict::Alive);
+        let moving = frame_stats(&blob(2.0), Some(&blob(0.0)), None);
         assert_eq!(moving.verdict, Verdict::Alive, "{moving:?}");
         assert!(moving.score > still.score);
         // Salt and pepper: lit but no structure.
@@ -774,10 +814,16 @@ mod tests {
             s.wrapping_mul(2_246_822_519)
         };
         let noise = probe(64, 64, |x, y| if hash(x, y) >> 31 == 1 { 0.5 } else { 0.0 });
-        assert_eq!(frame_stats(&noise, Some(&black)).verdict, Verdict::Boiling);
+        assert_eq!(
+            frame_stats(&noise, Some(&black), None).verdict,
+            Verdict::Boiling
+        );
         // A thin lit speck.
         let speck = probe(64, 64, |x, y| if x < 8 && y < 8 { 0.5 } else { 0.0 });
-        assert_eq!(frame_stats(&speck, Some(&black)).verdict, Verdict::Sparse);
+        assert_eq!(
+            frame_stats(&speck, Some(&black), None).verdict,
+            Verdict::Sparse
+        );
     }
 
     /// One body of `n` particles at `centre` (world units), uniform or in
