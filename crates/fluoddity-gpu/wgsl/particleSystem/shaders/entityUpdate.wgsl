@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/entityUpdate.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Unchanged.
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/entityUpdate.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (the honeycomb layout).
 // ============================================================================
 // entityUpdate.wgsl -- the physics. The WGSL translation of
 // `particle_system/shaders/entity_update.glsl` (581 lines).
@@ -112,6 +112,10 @@ override CONFIG_PER_COHORT: bool = false;
 // into the canvas and zeroes it, so it is empty again by the next step.
 @group(0) @binding(4) var<storage, read_write> splat : array<atomic<i32>>;
 
+// fluoddity-scr: each cohort's home on the honeycomb, in world units (see
+// `layout_hex`). One entry, unused, under the grid.
+@group(0) @binding(5) var<storage, read> homes : array<vec2f>;
+
 // The desktop's loose uniforms, gathered into one struct. `canvas_res` is the
 // `textureSize()` hoist -- see uniforms.ts.
 struct EntityUpdateUniforms {
@@ -129,7 +133,9 @@ struct EntityUpdateUniforms {
     // deliberately not in `WorldData`: a downloaded config must not carry someone
     // else's decision to mute the walls they painted and you did not.
     flags      : vec4f,
-    // x: camera walls strength   y: camera trails strength   zw: reserved
+    // x: camera walls strength   y: camera trails strength
+    // z: fluoddity-scr: the layout of grid starts(i), 0 grid, 1 honeycomb
+    // w: fluoddity-scr: the honeycomb's fence radius (half the spacing)
     //
     // Both zero while no camera runs, and `get_camera` then skips the sample.
     // A NEW vec4 rather than more spare lanes: `flags` had none left.
@@ -162,6 +168,10 @@ fn walls_strength() -> f32 { return u.flags.z; }
 fn trails_strength() -> f32 { return u.flags.w; }
 fn camera_walls_strength() -> f32 { return u.camera.x; }
 fn camera_trails_strength() -> f32 { return u.camera.y; }
+// fluoddity-scr: grid starts laid out as a honeycomb, each cohort at its
+// home in `homes` (computed by the host: `fluoddity_core::layout`).
+fn layout_hex() -> bool { return bitcast<i32>(u.camera.z) != 0; }
+fn hex_fence_radius() -> f32 { return u.camera.w; }
 
 //=========================================================================================
 //------------------------------------RANDOM / HASH / NOISE--------------------------------
@@ -515,7 +525,12 @@ fn initial_position(index: u32, config: ConfigData) -> vec2f {
     let mode = cfg_initial_conditions(config);
     let cohorts = max(1, cfg_cohorts(config));
 
-    if (mode == IC_GRID) {
+    if (mode == IC_GRID && layout_hex()) {
+        // fluoddity-scr: the honeycomb instead of the grid.
+        let k = min(u32(floor(cohort_val)), arrayLength(&homes) - 1u);
+        pos += homes[k];
+    }
+    else if (mode == IC_GRID) {
         let cells = grid_cells(cohorts, extent);
         let cols = cells.x;
         // GLSL's mod() is floored and WGSL's `%` is truncated, so they are NOT
@@ -1070,7 +1085,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         let extent = world_half_extent_from_res(canvas_resolution);
         let cells = grid_cells(max(1, cfg_cohorts(config)), extent);
         let cell_size = 2.0 * extent / cells;
-        let radius = 0.5 * min(cell_size.x, cell_size.y);
+        var radius = 0.5 * min(cell_size.x, cell_size.y);
+        // fluoddity-scr: on the honeycomb, neighbours just touch at half the
+        // spacing, as the grid's cells do at half a cell.
+        if (layout_hex()) {
+            radius = hex_fence_radius();
+        }
         let to_home = initial_position(index, config) - pos;
         let excess = length(to_home) - radius;
         if (excess > 0.0) {

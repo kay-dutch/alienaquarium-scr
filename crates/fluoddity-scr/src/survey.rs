@@ -38,6 +38,8 @@ pub struct Options<'a> {
     pub pixels: [u32; 2],
     /// Sub-steps per frame.
     pub steps: u32,
+    /// Where grid-start presets place their cohorts.
+    pub layout: fluoddity_core::layout::Layout,
     /// Frames per second (the moments count in frames at this rate).
     pub fps: u32,
     /// The moments, in seconds, ascending.
@@ -66,6 +68,7 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
         desk.canvas,
         desk.entities,
     );
+    simulation.set_layout(options.layout);
     let mut display = Display::new(&gpu.device, &gpu.queue, options.pixels, DUMP_FORMAT);
     let target = Offscreen::new(&gpu, options.pixels);
     let view = desk.view(0, options.pixels);

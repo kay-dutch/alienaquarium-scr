@@ -126,6 +126,7 @@ fn dump(cli: &Cli, preset: &Preset, path: &Path) -> Result<()> {
         desk.canvas,
         desk.entities,
     );
+    simulation.set_layout(cli.layout.into());
     let mut outputs: Vec<(Display, Offscreen, [u32; 2], [usize; 2])> = desk
         .screens
         .iter()
@@ -222,6 +223,7 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
         desk.canvas,
         desk.entities,
     );
+    simulation.set_layout(cli.layout.into());
     let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
     display.mode = view_mode(cli);
     let target = Offscreen::new(&gpu, size);
@@ -356,6 +358,7 @@ fn main() -> Result<()> {
                     desk: &desk,
                     pixels,
                     steps: cli.steps,
+                    layout: cli.layout.into(),
                     fps: cli.fps,
                     at,
                     look: cli.look(),
@@ -363,17 +366,42 @@ fn main() -> Result<()> {
                 &dir,
             )
         }
-        mode => app::run(app::Options {
-            mode,
-            look: cli.look(),
-            view: view_mode(&cli),
-            steps: cli.steps,
-            fps: cli.fps,
-            texel: cli.texel,
-            exit_after: cli.exit_after(),
-            size: cli.size,
-            preset: index,
-            presets,
-        }),
+        mode => {
+            // `--only`: the keys step through just these, in this order,
+            // from the first (or `--preset` when it is one of them).
+            let (presets, index) = match &cli.only {
+                Some(names) => {
+                    let chosen = names
+                        .iter()
+                        .map(|n| {
+                            presets
+                                .iter()
+                                .find(|p| p.name.eq_ignore_ascii_case(n))
+                                .cloned()
+                                .with_context(|| format!("no preset {n:?} (see --list)"))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    let at = chosen
+                        .iter()
+                        .position(|p| p.name.eq_ignore_ascii_case(&cli.preset))
+                        .unwrap_or(0);
+                    (chosen, at)
+                }
+                None => (presets, index),
+            };
+            app::run(app::Options {
+                mode,
+                look: cli.look(),
+                view: view_mode(&cli),
+                steps: cli.steps,
+                layout: cli.layout.into(),
+                fps: cli.fps,
+                texel: cli.texel,
+                exit_after: cli.exit_after(),
+                size: cli.size,
+                preset: index,
+                presets,
+            })
+        }
     }
 }

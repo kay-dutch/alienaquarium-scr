@@ -10,6 +10,7 @@
 //! written before the encoder is recorded, bound by dynamic offset.
 
 use fluoddity_core::config::{Boundary, SimulationConfig, WorldConfig, WorldSettings};
+use fluoddity_core::layout::Layout;
 use fluoddity_core::pack;
 use fluoddity_core::slots::config_slots;
 
@@ -58,6 +59,12 @@ pub struct Simulation {
     config: SimulationConfig,
     /// The world settings.
     world: WorldSettings,
+    /// How grid starts are laid out.
+    layout: Layout,
+    /// Each cohort's home on the honeycomb (`homes` in the shader).
+    homes: wgpu::Buffer,
+    /// The honeycomb's fence radius: half its spacing.
+    fence_radius: f32,
     /// Slots in the config buffer (cohorts).
     slot_count: u32,
     /// Sub-steps run; 0 makes the next one a reset.
@@ -283,6 +290,8 @@ impl Simulation {
                     dynamic_uniform(2, compute, pack::ENTITY_UPDATE_UNIFORM_SIZE),
                     storage(3, compute, false),
                     storage(4, compute, false),
+                    // fluoddity-scr: the honeycomb's homes.
+                    storage(5, compute, true),
                 ],
             });
         let entity_texture_layout =
@@ -439,6 +448,8 @@ impl Simulation {
             })
         });
 
+        // One placeholder home; `upload_configs` writes the real table.
+        let homes = homes_buffer(device, 1);
         let (entity_state, canvas_state, rules_group) = state_groups(
             device,
             [&entity_state_layout, &canvas_uniform_layout, &rules_layout],
@@ -449,6 +460,7 @@ impl Simulation {
                 &free_list,
                 &splat,
                 &canvas_uniforms,
+                &homes,
             ],
         );
         let mut simulation = Simulation {
@@ -459,6 +471,9 @@ impl Simulation {
             sqrt_world_size,
             config: config.clone(),
             world,
+            layout: Layout::default(),
+            homes,
+            fence_radius: 0.0,
             slot_count: slots.len() as u32,
             frame: 0,
             rules_dirty: false,
@@ -496,6 +511,13 @@ impl Simulation {
         self.world = world;
         self.upload_configs();
         self.reset();
+    }
+
+    /// Lay grid starts out as `layout` from the next reset (fences follow
+    /// it at once).
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = layout;
+        self.upload_homes();
     }
 
     /// Start over: the next sub-step lays every particle out again and
@@ -602,7 +624,13 @@ impl Simulation {
         let mut canvas_bytes = vec![0; self.canvas_stride as usize * steps as usize];
         let mut frame = self.frame;
         for i in 0..steps as usize {
-            let e = pack::pack_entity_update_uniforms(&world, self.canvas_size, frame);
+            let e = pack::pack_entity_update_uniforms(
+                &world,
+                self.canvas_size,
+                frame,
+                self.layout,
+                self.fence_radius,
+            );
             let at = i * self.entity_stride as usize;
             entity_bytes[at..at + e.len()].copy_from_slice(&e);
             let c = pack::pack_canvas_uniforms(&world, frame);
@@ -646,6 +674,27 @@ impl Simulation {
         // Lands before the next submit's passes, as upstream's writeBuffer.
         self.queue.write_buffer(&self.configs, 0, &bytes);
         self.rules_dirty = true;
+        self.upload_homes();
+    }
+
+    /// Write each cohort's home on the honeycomb, for the preset's cohorts
+    /// and this world (one entry, unused, under the grid).
+    fn upload_homes(&mut self) {
+        let comb = fluoddity_core::layout::honeycomb(
+            fluoddity_core::slots::cohort_slot_count(&self.config),
+            fluoddity_core::sizing::world_half_extent(self.canvas_size).map(|e| e as f32),
+        );
+        self.fence_radius = comb.spacing / 2.0;
+        let bytes: Vec<u8> = comb
+            .homes
+            .iter()
+            .flat_map(|h| h.iter().flat_map(|c| c.to_le_bytes()))
+            .collect();
+        if bytes.len() as u64 != self.homes.size() {
+            self.homes = homes_buffer(&self.device, comb.homes.len());
+            self.rebuild_state_groups();
+        }
+        self.queue.write_buffer(&self.homes, 0, &bytes);
     }
 
     /// Bake each slot's cohort mutation into its rule, once per upload
@@ -699,6 +748,7 @@ impl Simulation {
                 &self.free_list,
                 &self.splat,
                 &self.canvas_uniforms,
+                &self.homes,
             ],
         );
     }
@@ -754,6 +804,16 @@ impl Simulation {
     }
 }
 
+/// A storage buffer for `count` homes (two floats each).
+fn homes_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("honeycomb homes"),
+        size: (count.max(1) * 8) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 /// A uniform buffer of `slots` slices of `stride` bytes.
 fn uniform_buffer(device: &wgpu::Device, label: &str, stride: u64, slots: u32) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
@@ -777,7 +837,8 @@ fn state_groups(
         free_list,
         splat,
         canvas_uniforms,
-    ]: [&wgpu::Buffer; 6],
+        homes,
+    ]: [&wgpu::Buffer; 7],
 ) -> (wgpu::BindGroup, wgpu::BindGroup, wgpu::BindGroup) {
     fn whole(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
         wgpu::BindGroupEntry {
@@ -804,6 +865,7 @@ fn state_groups(
             slice(2, entity_uniforms, pack::ENTITY_UPDATE_UNIFORM_SIZE),
             whole(3, free_list),
             whole(4, splat),
+            whole(5, homes),
         ],
     });
     let canvas = device.create_bind_group(&wgpu::BindGroupDescriptor {

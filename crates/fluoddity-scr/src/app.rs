@@ -47,6 +47,8 @@ pub struct Options {
     pub view: ViewMode,
     /// Physics sub-steps per frame.
     pub steps: u32,
+    /// Where grid-start presets place their cohorts.
+    pub layout: fluoddity_core::layout::Layout,
     /// Frames per second.
     pub fps: u32,
     /// Points per canvas texel.
@@ -387,7 +389,7 @@ impl App {
         let rects = (0..self.screens.len()).map(|i| self.rect(i)).collect();
         let desk = Desk::new(rects, self.options.texel);
         let preset = self.current();
-        let simulation = Simulation::new(
+        let mut simulation = Simulation::new(
             &gpu.device,
             &gpu.queue,
             &preset.saved.configs[0],
@@ -395,6 +397,7 @@ impl App {
             desk.canvas,
             desk.entities,
         );
+        simulation.set_layout(self.options.layout);
         tracing::info!(
             screens = ?desk.screens,
             bounds = ?desk.bounds,

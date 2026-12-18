@@ -17,6 +17,24 @@ pub enum ViewArg {
     Trail,
 }
 
+/// How the cohorts of grid-start presets are placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LayoutArg {
+    /// A honeycomb filled ring by ring from the centre (a kaleidoscope).
+    Hex,
+    /// Upstream's grid, in rows.
+    Grid,
+}
+
+impl From<LayoutArg> for fluoddity_core::layout::Layout {
+    fn from(l: LayoutArg) -> Self {
+        match l {
+            LayoutArg::Hex => fluoddity_core::layout::Layout::Hex,
+            LayoutArg::Grid => fluoddity_core::layout::Layout::Grid,
+        }
+    }
+}
+
 /// How the program was asked to run.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
@@ -95,7 +113,8 @@ pub struct Cli {
     )]
     pub at: Vec<f64>,
 
-    /// With --survey: only these presets (names, any case).
+    /// Only these presets (names, any case): with --survey, the ones
+    /// measured; in the window modes, the ones the keys step through.
     #[arg(long, value_delimiter = ',', value_name = "NAME,...")]
     pub only: Option<Vec<String>>,
 
@@ -156,6 +175,10 @@ pub struct Cli {
     /// No bloom.
     #[arg(long)]
     pub no_bloom: bool,
+
+    /// Where grid-start presets place their cohorts.
+    #[arg(long, value_enum, default_value = "hex")]
+    pub layout: LayoutArg,
 
     /// Quit after this many seconds (any windowed mode).
     #[arg(long, value_name = "SECS")]

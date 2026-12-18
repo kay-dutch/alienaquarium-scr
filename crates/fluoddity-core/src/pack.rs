@@ -6,6 +6,7 @@
 //! float, or an int stored by bit pattern where the shader `bitcast`s it.
 
 use crate::config::{RULE_FLOATS, SimulationConfig, WorldConfig};
+use crate::layout::Layout;
 
 /// Bytes in a `ConfigData` record.
 pub const CONFIG_DATA_SIZE: usize = 416;
@@ -127,11 +128,15 @@ pub fn pack_world(world: &WorldConfig) -> [u8; WORLD_DATA_SIZE] {
 /// The entity update's uniforms for one sub-step
 /// (`packEntityUpdateUniforms`), with no painted field, no shove and no
 /// camera field: `canvas_res` (canvas xy, a 1×1 field zw), shove zero,
-/// flags (frame, field inactive, the default strengths), camera zero.
+/// flags (frame, field inactive, the default strengths), camera zero but
+/// for our `layout` and the honeycomb's `fence_radius` in its reserved zw
+/// lanes.
 pub fn pack_entity_update_uniforms(
     world: &WorldConfig,
     canvas: [u32; 2],
     frame: i32,
+    layout: Layout,
+    fence_radius: f32,
 ) -> [u8; ENTITY_UPDATE_UNIFORM_SIZE] {
     let mut bytes = [0; ENTITY_UPDATE_UNIFORM_SIZE];
     bytes[..WORLD_DATA_SIZE].copy_from_slice(&pack_world(world));
@@ -145,6 +150,8 @@ pub fn pack_entity_update_uniforms(
     l.i(after + 9, 0);
     l.f(after + 10, DEFAULT_FIELD_STRENGTHS[0].into());
     l.f(after + 11, DEFAULT_FIELD_STRENGTHS[1].into());
+    l.i(after + 14, i32::from(layout == Layout::Hex));
+    l.f(after + 15, fence_radius.into());
     bytes
 }
 
@@ -300,7 +307,7 @@ mod tests {
             sqrt_world_size: 0.5,
             config_count: 3,
         };
-        let u = pack_entity_update_uniforms(&world, [1448, 724], 17);
+        let u = pack_entity_update_uniforms(&world, [1448, 724], 17, Layout::Grid, 0.0);
         let f = |lane: usize| f32::from_le_bytes(u[lane * 4..lane * 4 + 4].try_into().unwrap());
         let i = |lane: usize| i32::from_le_bytes(u[lane * 4..lane * 4 + 4].try_into().unwrap());
         assert_eq!(u[..WORLD_DATA_SIZE], pack_world(&world));
@@ -309,6 +316,14 @@ mod tests {
         assert_eq!([i(16), i(17)], [17, 0]);
         assert_eq!([f(18), f(19)], [0.01, 0.001]);
         assert_eq!([f(20), f(21), f(22), f(23)], [0.0; 4]);
+        let h = pack_entity_update_uniforms(&world, [1448, 724], 17, Layout::Hex, 0.25);
+        assert_eq!(h[88..92], 1i32.to_le_bytes(), "camera.z: the layout");
+        assert_eq!(
+            h[92..96],
+            0.25f32.to_le_bytes(),
+            "camera.w: the fence radius"
+        );
+        assert_eq!(h[..88], u[..88]);
 
         let c = pack_canvas_uniforms(&world, -5);
         assert_eq!(c[..WORLD_DATA_SIZE], pack_world(&world));
