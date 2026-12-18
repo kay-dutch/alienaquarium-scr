@@ -77,6 +77,8 @@ pub struct Options {
     pub with: Vec<Preset>,
     /// Captions: the name at the start, each world's as it begins.
     pub subtitles: bool,
+    /// Which monitors the saver covers, left to right (`settings::screens_on`).
+    pub monitors: Vec<bool>,
 }
 
 /// Where a window's screen sits on the desk.
@@ -143,6 +145,8 @@ pub struct App {
     /// display holds.
     captions: fluoddity_core::subtitles::Timeline,
     shown: Option<fluoddity_core::subtitles::Caption>,
+    /// The window on the primary monitor: the captions show there.
+    reference: usize,
     /// Shared with the pacing thread.
     pace: Arc<Pace>,
     frames: u64,
@@ -267,7 +271,9 @@ impl App {
     }
 
     /// Window attributes and places for the mode.
-    fn window_plan(&self, event_loop: &ActiveEventLoop) -> Vec<(WindowAttributes, Place)> {
+    /// Window attributes and places for the mode, and the index of the
+    /// window on the primary monitor.
+    fn window_plan(&self, event_loop: &ActiveEventLoop) -> (Vec<(WindowAttributes, Place)>, usize) {
         match &self.options.mode {
             Mode::Saver => {
                 let mut monitors: Vec<MonitorHandle> = event_loop.available_monitors().collect();
@@ -275,9 +281,19 @@ impl App {
                 if monitors.is_empty() {
                     monitors.extend(event_loop.primary_monitor());
                 }
+                let primary = event_loop.primary_monitor().map(|p| p.position());
+                let on =
+                    fluoddity_core::settings::screens_on(&self.options.monitors, monitors.len());
+                let mut reference = 0;
                 let plan: Vec<_> = monitors
                     .iter()
-                    .map(|m| {
+                    .enumerate()
+                    .filter(|(i, _)| on[*i])
+                    .enumerate()
+                    .map(|(k, (_, m))| {
+                        if Some(m.position()) == primary {
+                            reference = k;
+                        }
                         let scale = m.scale_factor();
                         let rect = Rect::new(
                             f64::from(m.position().x) / scale,
@@ -286,7 +302,7 @@ impl App {
                             f64::from(m.size().height) / scale,
                         );
                         let attrs = Window::default_attributes()
-                            .with_title("Fluoddity")
+                            .with_title(crate::NAME)
                             .with_decorations(false)
                             .with_visible(false)
                             .with_position(m.position())
@@ -302,16 +318,16 @@ impl App {
                         (attrs, Place::Monitor(rect))
                     })
                     .collect();
-                tracing::info!(screens = plan.len(), "screens");
-                plan
+                tracing::info!(screens = plan.len(), reference, "screens");
+                (plan, reference)
             }
             Mode::Test(n) => {
                 let (w, h) = tile_size(event_loop.primary_monitor().map(|m| m.size()), *n);
-                (0..*n)
+                let plan = (0..*n)
                     .map(|i| {
                         let attrs = Window::default_attributes()
                             .with_visible(false)
-                            .with_title(format!("Fluoddity monitor {}", i + 1))
+                            .with_title(format!("{} monitor {}", crate::NAME, i + 1))
                             .with_resizable(false)
                             .with_inner_size(PhysicalSize::new(w, h))
                             .with_position(PhysicalPosition::new(
@@ -320,35 +336,43 @@ impl App {
                             ));
                         (attrs, Place::Tile((i as u32 % 3) * w, (i as u32 / 3) * h))
                     })
-                    .collect()
+                    .collect();
+                (plan, 0)
             }
-            Mode::Window => vec![(
-                Window::default_attributes()
-                    .with_visible(false)
-                    .with_title("Fluoddity")
-                    .with_inner_size(winit::dpi::LogicalSize::new(
-                        self.options.size.0,
-                        self.options.size.1,
-                    )),
-                Place::Alone,
-            )],
-            Mode::Preview(_) => vec![(
-                Window::default_attributes()
-                    .with_title("Fluoddity preview")
-                    .with_decorations(false)
-                    .with_visible(false),
-                Place::Alone,
-            )],
+            Mode::Window => (
+                vec![(
+                    Window::default_attributes()
+                        .with_visible(false)
+                        .with_title(crate::NAME)
+                        .with_inner_size(winit::dpi::LogicalSize::new(
+                            self.options.size.0,
+                            self.options.size.1,
+                        )),
+                    Place::Alone,
+                )],
+                0,
+            ),
+            Mode::Preview(_) => (
+                vec![(
+                    Window::default_attributes()
+                        .with_title(format!("{} preview", crate::NAME))
+                        .with_decorations(false)
+                        .with_visible(false),
+                    Place::Alone,
+                )],
+                0,
+            ),
             Mode::Dump { .. }
             | Mode::Bench(_)
             | Mode::Survey { .. }
             | Mode::Search { .. }
-            | Mode::Configure { .. } => Vec::new(),
+            | Mode::Configure { .. } => (Vec::new(), 0),
         }
     }
 
     fn create_windows(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let plan = self.window_plan(event_loop);
+        let (plan, reference) = self.window_plan(event_loop);
+        self.reference = reference.min(plan.len().saturating_sub(1));
         let mut windows = Vec::with_capacity(plan.len());
         for (attrs, place) in plan {
             if self.exits_on_input()
@@ -506,7 +530,7 @@ impl App {
         );
         display.mode = self.options.view;
         display.palette = self.palette.clone();
-        if self.screens.is_empty() {
+        if self.screens.len() == self.reference {
             self.shown = None;
         }
         self.screens.push(Screen {
@@ -686,10 +710,10 @@ impl App {
         else {
             return;
         };
-        // The captions, on the first screen.
+        // The captions, on the primary monitor's screen.
         let now = self.started.elapsed().as_secs_f64();
         let caption = self.captions.at(now);
-        if let Some(first) = self.screens.first_mut() {
+        if let Some(first) = self.screens.get_mut(self.reference) {
             if caption.map(|c| c.0) != self.shown.as_ref() {
                 self.shown = caption.map(|c| c.0.clone());
                 first.display.set_caption(self.shown.as_ref());
@@ -998,7 +1022,7 @@ impl ApplicationHandler<Tick> for App {
                     );
                     screen.display.mode = mode;
                     screen.display.palette = palette;
-                    if i == 0 {
+                    if i == self.reference {
                         // The new display has no caption yet.
                         self.shown = None;
                     }
@@ -1194,6 +1218,7 @@ pub fn run(options: Options) -> Result<()> {
         framing: None,
         captions,
         shown: None,
+        reference: 0,
         options,
         instance: fluoddity_gpu::gpu::instance(),
         gpu: None,

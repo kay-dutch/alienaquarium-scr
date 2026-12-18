@@ -27,7 +27,8 @@ use fluoddity_gpu::frame::{Screen, frame};
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
 use fluoddity_gpu::{Display, Gpu, Offscreen, Simulation};
 
-use cli::{Cli, FramingArg, Mode, PaletteArg, ViewArg};
+use cli::{Cli, Mode, ViewArg};
+use fluoddity_core::settings::{FramingChoice, PaletteChoice, Play, Settings};
 
 fn init_logging() {
     tracing_subscriber::fmt()
@@ -97,29 +98,35 @@ pub(crate) fn clock_seed() -> u64 {
         .map_or(1, |d| d.as_nanos() as u64)
 }
 
-/// The kind of palette and the first one's seed, or none for the rainbow.
-fn palette_choice(cli: &Cli) -> Option<(Kind, u64)> {
-    let kind = match cli.palette {
-        PaletteArg::Rainbow => return None,
-        PaletteArg::Random => Kind::Random,
-        PaletteArg::Animal => Kind::Animal,
+/// The kind of palette and the first one's seed (`--palette-seed`, else
+/// the clock), or none for the rainbow.
+fn palette_choice(settings: &Settings, cli: &Cli) -> Option<(Kind, u64)> {
+    let kind = match settings.palette {
+        PaletteChoice::Rainbow => return None,
+        PaletteChoice::Random => Kind::Random,
+        PaletteChoice::Animal => Kind::Animal,
     };
     Some((kind, cli.palette_seed.unwrap_or_else(clock_seed)))
 }
 
-/// The framing's mood, or none for no framing.
-fn framing_mood(cli: &Cli) -> Option<Mood> {
-    match cli.framing {
-        FramingArg::Rising => Some(Mood::Rising),
-        FramingArg::Falling => Some(Mood::Falling),
-        FramingArg::Thirds => Some(Mood::Even),
-        FramingArg::Off => None,
-    }
+/// The survey's and search's palette: the rainbow unless `--palette` says
+/// otherwise (their measures, colourfulness among them, compare runs).
+fn tool_palette(cli: &Cli) -> Option<(Kind, u64)> {
+    let rainbow = Settings {
+        palette: PaletteChoice::Rainbow,
+        ..Settings::default()
+    };
+    palette_choice(&cli.settings(rainbow), cli)
 }
 
-/// The first palette from the command line.
-fn first_palette(cli: &Cli) -> Option<Palette> {
-    palette_choice(cli).map(|(kind, seed)| Palette::draw(kind, seed))
+/// The framing's mood, or none for no framing.
+fn framing_mood(settings: &Settings) -> Option<Mood> {
+    match settings.framing {
+        FramingChoice::Rising => Some(Mood::Rising),
+        FramingChoice::Falling => Some(Mood::Falling),
+        FramingChoice::Thirds => Some(Mood::Even),
+        FramingChoice::Off => None,
+    }
 }
 
 fn view_mode(cli: &Cli) -> ViewMode {
@@ -165,11 +172,11 @@ fn survey_options<'a>(
         pixels,
         steps: cli.steps,
         layout: cli.layout.into(),
-        fps: cli.fps,
+        fps: cli.fps.unwrap_or(30),
         at,
         look: cli.look(),
         last_frame_only,
-        palette: palette_choice(cli),
+        palette: tool_palette(cli),
         with,
     }
 }
@@ -281,7 +288,11 @@ fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()>
     let px = |v: f64| (v * scale).round() as i64;
     let b = desk.bounds;
     let (width, height) = (px(b.w).max(1) as u32, px(b.h).max(1) as u32);
-    let frames = (cli.seconds * f64::from(cli.fps)).round().max(1.0) as u32;
+    // The default settings with the command line's changes (not the saved
+    // file: a dump is reproducible).
+    let settings = cli.settings(Settings::default());
+    let fps = cli.fps.unwrap_or(30);
+    let frames = (cli.seconds * f64::from(fps)).round().max(1.0) as u32;
     let look = cli.look();
     tracing::info!(
         preset = preset.name,
@@ -313,25 +324,26 @@ fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()>
             let size = [px(r.w).max(1) as u32, px(r.h).max(1) as u32];
             let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
             display.mode = view_mode(cli);
-            display.palette = first_palette(cli);
+            display.palette =
+                palette_choice(&settings, cli).map(|(kind, seed)| Palette::draw(kind, seed));
             let at = [px(r.x - b.x) as usize, px(r.y - b.y) as usize];
             (display, Offscreen::new(&gpu, size), size, at)
         })
         .collect();
 
-    let mut framing = framing_mood(cli).map(|mood| {
+    let mut framing = framing_mood(&settings).map(|mood| {
         let mut f = framing::Framing::new(&gpu.device, &gpu.queue, &simulation, &desk, mood);
         f.reset(preset.saved.world.boundary == fluoddity_core::config::Boundary::Wrap);
         f
     });
 
-    let captions = (!cli.no_subtitles).then(|| opening(preset, with));
+    let captions = settings.subtitles.then(|| opening(preset, with));
     let mut shown: Option<subtitles::Caption> = None;
 
     let started = Instant::now();
     for frame_no in 0..frames {
         if let Some(captions) = &captions {
-            let t = f64::from(frame_no + 1) / f64::from(cli.fps);
+            let t = f64::from(frame_no + 1) / f64::from(fps);
             let now = captions.at(t);
             if now.map(|n| n.0) != shown.as_ref() {
                 shown = now.map(|n| n.0.clone());
@@ -341,7 +353,7 @@ fn dump(cli: &Cli, preset: &Preset, with: &[&Preset], path: &Path) -> Result<()>
         }
         let shift = match &mut framing {
             Some(f) => {
-                f.step(&gpu.device, &gpu.queue, 1.0 / f64::from(cli.fps), true)?;
+                f.step(&gpu.device, &gpu.queue, 1.0 / f64::from(fps), true)?;
                 f.shift()
             }
             None => [0.0; 2],
@@ -434,7 +446,7 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
     simulation.set_layout(cli.layout.into());
     let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
     display.mode = view_mode(cli);
-    display.palette = first_palette(cli);
+    display.palette = tool_palette(cli).map(|(kind, seed)| Palette::draw(kind, seed));
     let target = Offscreen::new(&gpu, size);
     let view = desk.view(0, size);
     // At most `IN_FLIGHT` frames queued, as a swap chain allows: with no
@@ -574,10 +586,17 @@ fn main() -> Result<()> {
         }
         Mode::Search { dir } => search(&cli, &presets, &dir),
         mode => {
+            // The saved settings with the command line's changes.
+            let settings = cli.settings(Settings::load());
+            if cli.save {
+                settings.save()?;
+                return Ok(());
+            }
             // What plays: `--only` (these, in this order, from the first or
             // `--preset` when it is one of them), else `--preset` (that one,
-            // without end), else the showcase (its pool, shuffled).
-            let interval = secs(cli.interval);
+            // without end), else the settings' `play` (a collection,
+            // shuffled, or one preset).
+            let interval = secs(cli.interval.unwrap_or(f64::from(settings.interval) * 60.0));
             let (presets, index, interval) = match (&cli.only, &cli.preset) {
                 (Some(names), _) => {
                     let chosen = names
@@ -598,13 +617,17 @@ fn main() -> Result<()> {
                 }
                 (None, Some(_)) => (vec![presets[index].clone()], 0, None),
                 (None, None) => {
-                    let order = fluoddity_core::showcase::shuffled(
-                        fluoddity_core::showcase::pool(&presets),
-                        clock_seed(),
-                    );
-                    tracing::info!(presets = order.len(), "showcase");
-                    let playlist = order.iter().map(|&i| presets[i].clone()).collect();
-                    (playlist, 0, interval)
+                    let play = Play::parse(&settings.play, &presets);
+                    let pool = play.pool(&presets);
+                    if let Play::One(_) = play {
+                        let playlist = pool.iter().map(|&i| presets[i].clone()).collect();
+                        (playlist, 0, None)
+                    } else {
+                        let order = fluoddity_core::showcase::shuffled(pool, clock_seed());
+                        tracing::info!(play = play.name(), presets = order.len(), "showcase");
+                        let playlist = order.iter().map(|&i| presets[i].clone()).collect();
+                        (playlist, 0, interval)
+                    }
                 }
             };
             app::run(app::Options {
@@ -613,7 +636,7 @@ fn main() -> Result<()> {
                 view: view_mode(&cli),
                 steps: cli.steps,
                 layout: cli.layout.into(),
-                fps: cli.fps,
+                fps: settings.fps,
                 texel: cli.texel,
                 exit_after: cli.exit_after(),
                 size: cli.size,
@@ -621,10 +644,11 @@ fn main() -> Result<()> {
                 presets,
                 interval,
                 fade: secs(cli.fade).unwrap_or_default(),
-                palette: palette_choice(&cli),
-                framing: framing_mood(&cli),
+                palette: palette_choice(&settings, &cli),
+                framing: framing_mood(&settings),
                 with: with.iter().map(|p| (*p).clone()).collect(),
-                subtitles: !cli.no_subtitles,
+                subtitles: settings.subtitles,
+                monitors: settings.monitors.clone(),
             })
         }
     }

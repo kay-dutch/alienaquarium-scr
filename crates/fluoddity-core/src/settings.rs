@@ -1,0 +1,386 @@
+//! User settings, kept between runs in a small TOML file (Matrix Dreams's
+//! pattern: every field has a default, unknown keys are ignored, `version`
+//! records the layout for migrations later).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::preset::Preset;
+
+/// The settings file's layout version.
+pub const VERSION: u32 = 1;
+
+/// The frame rates offered.
+pub const FPS_CHOICES: [u32; 3] = [15, 30, 60];
+
+/// The minutes per world offered.
+pub const INTERVAL_CHOICES: [u32; 5] = [1, 2, 3, 5, 10];
+
+/// The colours worlds are drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PaletteChoice {
+    /// An animal's colouring, a fresh one per world.
+    Animal,
+    /// Ten random shades in a random order, a fresh set per world.
+    Random,
+    /// Upstream's colour wheel.
+    Rainbow,
+}
+
+/// Where the framing puts the bodies (`crate::framing`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FramingChoice {
+    /// On the thirds of the rising diagonal: bright.
+    Rising,
+    /// On the thirds of the falling diagonal: sombre.
+    Falling,
+    /// On any of the thirds.
+    Thirds,
+    /// Not moved.
+    Off,
+}
+
+/// What plays, as the `play` setting names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Play {
+    /// The showcase: the finds and the favourites, shuffled.
+    Showcase,
+    /// The big single organisms, shuffled.
+    Giants,
+    /// The creature finder's finds, shuffled.
+    Finds,
+    /// Every preset, shuffled.
+    All,
+    /// One preset, without end (its name).
+    One(String),
+}
+
+impl Play {
+    /// The `play` setting read: a collection's name or a preset's (any
+    /// case); anything else is the showcase.
+    pub fn parse(play: &str, presets: &[Preset]) -> Play {
+        match play.to_ascii_lowercase().as_str() {
+            "showcase" | "" => Play::Showcase,
+            "giants" => Play::Giants,
+            "finds" => Play::Finds,
+            "all" => Play::All,
+            _ => presets
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(play))
+                .map_or(Play::Showcase, |p| Play::One(p.name.clone())),
+        }
+    }
+
+    /// The setting's text for this.
+    pub fn name(&self) -> &str {
+        match self {
+            Play::Showcase => "showcase",
+            Play::Giants => "giants",
+            Play::Finds => "finds",
+            Play::All => "all",
+            Play::One(name) => name,
+        }
+    }
+
+    /// The presets it plays, as indices into `presets`, before shuffling.
+    pub fn pool(&self, presets: &[Preset]) -> Vec<usize> {
+        let named = |names: &[&str]| -> Vec<usize> {
+            names
+                .iter()
+                .filter_map(|n| presets.iter().position(|p| p.name.eq_ignore_ascii_case(n)))
+                .collect()
+        };
+        match self {
+            Play::Showcase => crate::showcase::pool(presets),
+            Play::Giants => named(crate::showcase::GIANTS),
+            Play::Finds => (0..presets.len())
+                .filter(|&i| presets[i].category == "Found")
+                .collect(),
+            Play::All => (0..presets.len()).collect(),
+            Play::One(name) => named(&[name.as_str()]),
+        }
+    }
+}
+
+/// Everything the settings dialog edits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Layout version of the file.
+    pub version: u32,
+    /// What plays: "showcase", "giants", "finds", "all", or a preset's
+    /// name (see [`Play`]).
+    pub play: String,
+    /// Minutes each world plays (giants twice as long).
+    pub interval: u32,
+    /// The colours worlds are drawn in.
+    pub palette: PaletteChoice,
+    /// Where the framing puts the bodies.
+    pub framing: FramingChoice,
+    /// Captions: the name at the start, each world's as it begins.
+    pub subtitles: bool,
+    /// Frames a second: 15, 30 or 60.
+    pub fps: u32,
+    /// Which screens run it, counted left to right (then top to bottom)
+    /// as the desktop lays them out; screens past the end of the list are
+    /// on, and an empty list is every screen. At least one is on.
+    pub monitors: Vec<bool>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            version: VERSION,
+            play: "showcase".to_owned(),
+            interval: 3,
+            palette: PaletteChoice::Animal,
+            framing: FramingChoice::Rising,
+            subtitles: true,
+            fps: 30,
+            monitors: Vec::new(),
+        }
+    }
+}
+
+/// Which of `connected` screens (left to right) run it, for a `monitors`
+/// list as in [`Settings::monitors`]: as ticked (screens past the list's
+/// end on), but if none of them is, the first does.
+pub fn screens_on(monitors: &[bool], connected: usize) -> Vec<bool> {
+    let mut on: Vec<bool> = (0..connected)
+        .map(|i| monitors.get(i).copied().unwrap_or(true))
+        .collect();
+    if !on.iter().any(|&o| o)
+        && let Some(first) = on.first_mut()
+    {
+        *first = true;
+    }
+    on
+}
+
+/// Why settings could not be saved.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SettingsError {
+    /// No settings directory could be determined on this system.
+    #[error("no settings directory on this system")]
+    NoDirectory,
+    /// The file or its directory could not be written.
+    #[error("could not write {path}: {source}")]
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// The underlying error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The settings could not be encoded.
+    #[error("could not encode settings: {0}")]
+    Encode(#[from] toml::ser::Error),
+}
+
+impl Settings {
+    /// Where the settings live: `~/Library/Application Support/AlienAquarium`
+    /// on macOS (inside the screen saver host's container when the saver
+    /// runs there), `%APPDATA%\AlienAquarium` on Windows,
+    /// `$XDG_CONFIG_HOME/alien-aquarium` (or `~/.config/alien-aquarium`)
+    /// elsewhere.
+    pub fn path() -> Option<PathBuf> {
+        let dir = if cfg!(target_os = "macos") {
+            std::env::var_os("HOME").map(|h| {
+                PathBuf::from(h)
+                    .join("Library/Application Support")
+                    .join("AlienAquarium")
+            })
+        } else if cfg!(windows) {
+            std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("AlienAquarium"))
+        } else {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+                .map(|c| c.join("alien-aquarium"))
+        }?;
+        Some(dir.join("settings.toml"))
+    }
+
+    /// Load the saved settings, or the defaults when there is no file. A
+    /// file that cannot be read or parsed is logged and treated as absent.
+    pub fn load() -> Self {
+        match Self::path() {
+            Some(path) => Self::load_from(&path),
+            None => Self::default(),
+        }
+    }
+
+    /// Load from a specific file (see [`Settings::load`]).
+    pub fn load_from(path: &Path) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text).unwrap_or_else(|e| {
+                tracing::warn!(path = %path.display(), error = %e, "settings file is not valid; using defaults");
+                Self::default()
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => {
+                tracing::warn!(path = %path.display(), error = %e, "could not read settings; using defaults");
+                Self::default()
+            }
+        }
+    }
+
+    /// Parse the TOML text of a settings file, normalised (see
+    /// [`Settings::normalized`]).
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str::<Self>(text).map(Self::normalized)
+    }
+
+    /// A copy with impossible choices repaired, at the current layout
+    /// version: the frame rate and interval to the nearest offered, at
+    /// least one screen on.
+    pub fn normalized(mut self) -> Self {
+        self.version = VERSION;
+        let nearest = |choices: &[u32], v: u32| {
+            *choices
+                .iter()
+                .min_by_key(|&&c| c.abs_diff(v))
+                .unwrap_or(&choices[0])
+        };
+        self.fps = nearest(&FPS_CHOICES, self.fps);
+        self.interval = nearest(&INTERVAL_CHOICES, self.interval);
+        if !self.monitors.is_empty() && !self.monitors.iter().any(|&on| on) {
+            // Every screen off would be no screen saver at all.
+            self.monitors[0] = true;
+        }
+        self
+    }
+
+    /// Which of `connected` screens (left to right) run it: see
+    /// [`screens_on`].
+    pub fn screens_on(&self, connected: usize) -> Vec<bool> {
+        screens_on(&self.monitors, connected)
+    }
+
+    /// Encode as TOML, with a comment explaining the keys (for editing the
+    /// file by hand).
+    pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
+        let body = toml::to_string_pretty(self)?;
+        Ok(format!(
+            "# Alien Aquarium settings. Keys:\n\
+             #   play       \"showcase\", \"giants\", \"finds\", \"all\", or a world's name\n\
+             #   interval   minutes each world plays: 1, 2, 3, 5 or 10 (giants twice)\n\
+             #   palette    \"animal\", \"random\" or \"rainbow\"\n\
+             #   framing    \"rising\", \"falling\", \"thirds\" or \"off\"\n\
+             #   subtitles  true or false\n\
+             #   fps        15, 30 or 60\n\
+             #   monitors   [true, false, ...] per screen left to right (missing = on)\n\n{body}"
+        ))
+    }
+
+    /// Write the settings file, creating its directory (normalised).
+    pub fn save(&self) -> Result<(), SettingsError> {
+        let path = Self::path().ok_or(SettingsError::NoDirectory)?;
+        self.save_to(&path)
+    }
+
+    /// Write to a specific file (see [`Settings::save`]).
+    pub fn save_to(&self, path: &Path) -> Result<(), SettingsError> {
+        let io = |source| SettingsError::Io {
+            path: path.to_path_buf(),
+            source,
+        };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(io)?;
+        }
+        std::fs::write(path, self.clone().normalized().to_toml()?).map_err(io)?;
+        tracing::info!(path = %path.display(), "settings saved");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_default_is_a_decision_and_files_round_trip() {
+        // Changing a default is a no-op for anyone with a saved file; this
+        // test is here to make that choice deliberate.
+        let d = Settings::default();
+        assert_eq!(d.version, 1);
+        assert_eq!(d.play, "showcase");
+        assert_eq!(d.interval, 3);
+        // The owner, 2026-12-18: animal palettes by default.
+        assert_eq!(d.palette, PaletteChoice::Animal);
+        assert_eq!(d.framing, FramingChoice::Rising);
+        assert!(d.subtitles);
+        assert_eq!(d.fps, 30);
+        assert!(d.monitors.is_empty());
+        let dir =
+            std::env::temp_dir().join(format!("alien-aquarium-settings-{}", std::process::id()));
+        let path = dir.join("settings.toml");
+        let s = Settings {
+            play: "Caterpillars".into(),
+            interval: 5,
+            palette: PaletteChoice::Rainbow,
+            framing: FramingChoice::Off,
+            subtitles: false,
+            fps: 60,
+            monitors: vec![true, false, true],
+            ..Settings::default()
+        };
+        s.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path), s);
+        assert_eq!(
+            Settings::load_from(&dir.join("missing.toml")),
+            Settings::default()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lenient_parsing_and_normalisation() {
+        assert_eq!(Settings::parse("").unwrap(), Settings::default());
+        let s = Settings::parse("fps = 50\ninterval = 4\nextra = 1\nmonitors = [false, false]")
+            .unwrap();
+        assert_eq!((s.fps, s.interval), (60, 3));
+        assert_eq!(s.monitors, vec![true, false]);
+        assert_eq!(s.version, VERSION);
+        assert!(Settings::parse("palette = \"plaid\"").is_err());
+        assert_eq!(
+            Settings::parse("framing = \"falling\"").unwrap().framing,
+            FramingChoice::Falling
+        );
+    }
+
+    #[test]
+    fn screens_on_keeps_one() {
+        assert_eq!(screens_on(&[false, true, true], 3), vec![false, true, true]);
+        assert_eq!(screens_on(&[false, true, true], 1), vec![true]);
+        assert_eq!(screens_on(&[false], 3), vec![false, true, true]);
+        assert!(screens_on(&[], 0).is_empty());
+    }
+
+    #[test]
+    fn play_names_collections_and_presets() {
+        let presets = crate::preset::shipped();
+        assert_eq!(Play::parse("Showcase", &presets), Play::Showcase);
+        assert_eq!(Play::parse("giants", &presets), Play::Giants);
+        assert_eq!(
+            Play::parse("caterpillars", &presets),
+            Play::One("Caterpillars".into())
+        );
+        assert_eq!(Play::parse("no such world", &presets), Play::Showcase);
+        assert_eq!(
+            Play::Giants.pool(&presets).len(),
+            crate::showcase::GIANTS.len()
+        );
+        assert_eq!(
+            Play::Finds.pool(&presets).len(),
+            presets.iter().filter(|p| p.category == "Found").count()
+        );
+        assert_eq!(Play::All.pool(&presets).len(), presets.len());
+        assert_eq!(Play::One("Orchids".into()).pool(&presets).len(), 1);
+        assert_eq!(Play::parse(Play::Giants.name(), &presets), Play::Giants);
+    }
+}

@@ -14,6 +14,7 @@ pub mod pack;
 pub mod palette;
 pub mod preset;
 pub mod search;
+pub mod settings;
 pub mod showcase;
 pub mod sizing;
 pub mod slots;

@@ -2,6 +2,7 @@
 //! Adapted from matrixdreams-scr / drivey-scr / NoSignal (MIT; portions
 //! copyright (c) 2026 kay-dutch).
 
+use fluoddity_core::settings::{FramingChoice, PaletteChoice, Settings};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -203,9 +204,20 @@ pub struct Cli {
     #[arg(long)]
     pub preset: Option<String>,
 
-    /// Seconds each showcase preset plays (giants twice as long).
-    #[arg(long, default_value_t = 180.0, value_name = "SECS")]
-    pub interval: f64,
+    /// Seconds each showcase preset plays (giants twice as long); default
+    /// the settings' minutes.
+    #[arg(long, value_name = "SECS")]
+    pub interval: Option<f64>,
+
+    /// What the window modes play: "showcase", "giants", "finds", "all"
+    /// or a preset's name (default: the settings').
+    #[arg(long, value_name = "NAME")]
+    pub play: Option<String>,
+
+    /// Save the settings, as the file has them with this command line's
+    /// changes, and exit.
+    #[arg(long)]
+    pub save: bool,
 
     /// Seconds of fading through black between showcase presets.
     #[arg(long, default_value_t = 2.0, value_name = "SECS")]
@@ -233,9 +245,9 @@ pub struct Cli {
     #[arg(long, default_value_t = 20.0, value_name = "SECS")]
     pub seconds: f64,
 
-    /// Frames per second.
-    #[arg(long, default_value_t = 30, value_name = "FPS")]
-    pub fps: u32,
+    /// Frames per second (default: the settings', 30 in the tools).
+    #[arg(long, value_name = "FPS")]
+    pub fps: Option<u32>,
 
     /// Physics sub-steps per frame.
     #[arg(long, default_value_t = 10)]
@@ -261,14 +273,15 @@ pub struct Cli {
     #[arg(long, value_enum, default_value = "hex")]
     pub layout: LayoutArg,
 
-    /// The colours particles are drawn in (key c: another palette).
-    #[arg(long, value_enum, default_value = "rainbow")]
-    pub palette: PaletteArg,
+    /// The colours particles are drawn in (key c: another palette); default
+    /// the settings' (animal), the rainbow in --survey and --search.
+    #[arg(long, value_enum)]
+    pub palette: Option<PaletteArg>,
 
     /// Shift wrapping worlds, slowly, to put the biggest bodies on the
-    /// screens' thirds.
-    #[arg(long, value_enum, default_value = "rising")]
-    pub framing: FramingArg,
+    /// screens' thirds (default: the settings', rising).
+    #[arg(long, value_enum)]
+    pub framing: Option<FramingArg>,
 
     /// The random palette's seed (otherwise from the clock; per world in the
     /// showcase).
@@ -348,6 +361,39 @@ pub fn windows_saver_args(args: &[String]) -> Option<Mode> {
 }
 
 impl Cli {
+    /// `saved` with what this command line changes.
+    pub fn settings(&self, saved: Settings) -> Settings {
+        let mut s = saved;
+        if let Some(palette) = self.palette {
+            s.palette = match palette {
+                PaletteArg::Animal => PaletteChoice::Animal,
+                PaletteArg::Random => PaletteChoice::Random,
+                PaletteArg::Rainbow => PaletteChoice::Rainbow,
+            };
+        }
+        if let Some(framing) = self.framing {
+            s.framing = match framing {
+                FramingArg::Rising => FramingChoice::Rising,
+                FramingArg::Falling => FramingChoice::Falling,
+                FramingArg::Thirds => FramingChoice::Thirds,
+                FramingArg::Off => FramingChoice::Off,
+            };
+        }
+        if let Some(fps) = self.fps {
+            s.fps = fps;
+        }
+        if let Some(secs) = self.interval {
+            s.interval = (secs / 60.0).round().max(1.0) as u32;
+        }
+        if let Some(play) = &self.play {
+            s.play = play.clone();
+        }
+        if self.no_subtitles {
+            s.subtitles = false;
+        }
+        s.normalized()
+    }
+
     /// The mode the arguments ask for.
     pub fn mode(&self) -> Mode {
         if self.configure {
