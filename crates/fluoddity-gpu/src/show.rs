@@ -124,6 +124,22 @@ pub const TURN_SECONDS: f64 = 1.0;
 /// fade it to black before stopping, and then immediately turn the page").
 pub const CLOSE_SECONDS: f64 = 0.5;
 
+/// The first world stays black this long before it fades in: the first
+/// frames stutter while the GPU compiles and warms up (the owner: "fade
+/// from black at startup to hide the stutter").
+pub const STARTUP_HOLD_SECONDS: f64 = 0.75;
+
+/// A new world grows fast for this long: young worlds (seeds, dots, rows)
+/// looked thin, the tour's short slots most of all.
+pub const BOOST_SECONDS: f64 = 1.5;
+
+/// Extra sub-steps a frame while a world grows fast, for this many
+/// particles; fewer for more (a step's cost follows the particles: about
+/// 0.35 ms at 212 000 on an M1 Pro, so 50 extra steps keep a full-screen
+/// frame near 25 ms of its 33).
+const BOOST_STEPS: u32 = 50;
+const BOOST_PARTICLES: f64 = 212_000.0;
+
 /// One screen of a frame: its display, where it presents, and its index
 /// on the desk.
 #[derive(Debug)]
@@ -370,10 +386,31 @@ impl Show {
         tracing::info!("rainbow");
     }
 
+    /// Extra sub-steps this frame: [`BOOST_STEPS`] (scaled down for more
+    /// particles than [`BOOST_PARTICLES`]) while the world is young, the
+    /// first world's black hold and fade in included; none headless (a
+    /// dump stays a plain run of its seconds).
+    fn boost(&self) -> u32 {
+        let young = if self.first_world {
+            STARTUP_HOLD_SECONDS + self.options.fade.as_secs_f64().max(BOOST_SECONDS)
+        } else {
+            BOOST_SECONDS
+        };
+        if self.options.headless || self.time - self.slot_start >= young {
+            return 0;
+        }
+        let particles = self
+            .desk
+            .as_ref()
+            .map_or(BOOST_PARTICLES, |d| f64::from(d.entities));
+        (f64::from(BOOST_STEPS) * BOOST_PARTICLES / particles.max(1.0)).round() as u32
+    }
+
     /// Whether the first world is still fading in from black (a change
     /// then needs no fade out: there is next to nothing to fade).
     fn first_world_fading(&self) -> bool {
-        self.first_world && self.time - self.slot_start < self.options.fade.as_secs_f64()
+        self.first_world
+            && self.time - self.slot_start < STARTUP_HOLD_SECONDS + self.options.fade.as_secs_f64()
     }
 
     /// The view of screen `index` (of `size` pixels) on the desk now.
@@ -434,8 +471,9 @@ impl Show {
         }
         let mut look = self.options.look;
         if self.first_world {
+            let since = (self.time - self.slot_start - STARTUP_HOLD_SECONDS).max(0.0);
             look.brightness *= fluoddity_core::showcase::fade(
-                Duration::from_secs_f64(self.time - self.slot_start),
+                Duration::from_secs_f64(since),
                 None,
                 self.options.fade,
             );
@@ -467,6 +505,7 @@ impl Show {
             .iter()
             .map(|o| self.view(o.index, o.display.size()))
             .collect();
+        let steps = self.options.steps + self.boost();
         let Some(simulation) = &mut self.simulation else {
             return;
         };
@@ -487,13 +526,7 @@ impl Show {
             })
             .collect();
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        frame(
-            &mut encoder,
-            simulation,
-            &mut screens,
-            &look,
-            self.options.steps,
-        );
+        frame(&mut encoder, simulation, &mut screens, &look, steps);
         drop(screens);
         gpu.queue.submit([encoder.finish()]);
         self.frames += 1;

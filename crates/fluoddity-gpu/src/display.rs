@@ -198,6 +198,8 @@ pub struct Display {
     /// rainbow).
     pub palette: Option<fluoddity_core::palette::Palette>,
     size: [u32; 2],
+    /// Ours: pixels rendered past each edge (the glow's reach).
+    margin: u32,
     hdr: Target,
     accum: Target,
     sampler: wgpu::Sampler,
@@ -271,6 +273,14 @@ pub struct Display {
     format: wgpu::TextureFormat,
 }
 
+/// Pixels rendered past each edge of a screen of `size`: a twentieth of
+/// its longer side (the bloom's widest level, a 32nd of the picture, reaches
+/// a few of its texels), at least 32. On one screen too: its outer edges
+/// see the world past them (it wraps), and one path is simpler.
+fn margin_for(size: [u32; 2]) -> u32 {
+    (size[0].max(size[1]) / 20).max(32)
+}
+
 /// The page turn's cylinder radius, as a share of the screen's diagonal.
 const PAGE_RADIUS: f32 = 0.06;
 
@@ -309,8 +319,12 @@ impl Display {
     ) -> Display {
         let fragment = wgpu::ShaderStages::FRAGMENT;
         let vertex_fragment = wgpu::ShaderStages::VERTEX_FRAGMENT;
-        let hdr = target(device, "hdr", size, HDR_FORMAT);
-        let accum = target(device, "accum", size, HDR_FORMAT);
+        // Ours: the world is rendered and bloomed with a margin round the
+        // screen (`View::with_margin`), the screen's own part assembled.
+        let margin = margin_for(size);
+        let rendered = [size[0] + 2 * margin, size[1] + 2 * margin];
+        let hdr = target(device, "hdr", rendered, HDR_FORMAT);
+        let accum = target(device, "accum", rendered, HDR_FORMAT);
         let sampler_ = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("hdr linear clamp"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -502,7 +516,7 @@ impl Display {
         );
         let align = u64::from(device.limits().min_uniform_buffer_offset_alignment);
         let bloom_stride = (d::BLOOM_UNIFORM_SIZE as u64).div_ceil(align) * align;
-        let bloom_mips: Vec<(Target, [u32; 2])> = d::bloom_sizes(size[0], size[1])
+        let bloom_mips: Vec<(Target, [u32; 2])> = d::bloom_sizes(rendered[0], rendered[1])
             .iter()
             .enumerate()
             .map(|(i, &s)| (target(device, &format!("bloom mip {i}"), s, HDR_FORMAT), s))
@@ -640,6 +654,7 @@ impl Display {
             mode: Mode::Particles,
             palette: None,
             size,
+            margin,
             hdr,
             accum,
             sampler: sampler_,
@@ -691,6 +706,27 @@ impl Display {
         self.size
     }
 
+    /// The size rendered: the target's and the margin round it.
+    fn rendered_size(&self) -> [u32; 2] {
+        [
+            self.size[0] + 2 * self.margin,
+            self.size[1] + 2 * self.margin,
+        ]
+    }
+
+    /// The capture remap that assembles the screen's own part of the
+    /// picture rendered with a margin.
+    fn capture(&self) -> [f32; 4] {
+        let [rw, rh] = self.rendered_size().map(|v| v as f32);
+        let m = self.margin as f32;
+        [
+            self.size[0] as f32 / rw,
+            self.size[1] as f32 / rh,
+            m / rw,
+            m / rh,
+        ]
+    }
+
     /// Start a frame of `samples` renders of `config`'s particles through
     /// `view` (`beginFrame`), each slot coloured as `slots` says (several
     /// species; empty: all as `config`).
@@ -703,6 +739,7 @@ impl Display {
     ) {
         self.samples_taken = 0;
         self.direct = samples <= 1;
+        let view = &view.with_margin(self.margin);
         self.queue
             .write_buffer(&self.view_uniforms, 0, &d::pack_camera_view(view));
         self.queue.write_buffer(
@@ -858,7 +895,13 @@ impl Display {
         self.queue.write_buffer(
             &self.assembly_uniforms,
             0,
-            &d::pack_frame_assembly(view, look, bloomed, self.direct),
+            &d::pack_frame_assembly(
+                &view.with_margin(self.margin),
+                look,
+                bloomed,
+                self.direct,
+                self.capture(),
+            ),
         );
         let textures = &self.assembly_groups[usize::from(self.direct)][usize::from(bloomed)];
         draw(
@@ -1059,7 +1102,7 @@ impl Display {
             let mut up = vec![0; stride * BLOOM_LEVELS];
             for i in 0..BLOOM_LEVELS {
                 let src = if i == 0 {
-                    self.size
+                    self.rendered_size()
                 } else {
                     self.bloom_mips[i - 1].1
                 };

@@ -101,6 +101,39 @@ impl View {
         }
     }
 
+    /// This view on a target `margin` pixels larger on every side, showing
+    /// the same world at the same scale: its inner `window` pixels are this
+    /// view's picture. Ours: overscan, so a screen's glow sees the light
+    /// just past its edges, as its neighbour does (each display blooms its
+    /// own picture; without it the glow stepped at screen edges).
+    ///
+    /// Upstream's chain keeps pixels square (the world's half extents are
+    /// in the canvas's aspect), so one number, pixels per world unit, pins
+    /// the new zoom.
+    pub fn with_margin(&self, margin: u32) -> View {
+        let extent = crate::sizing::world_half_extent(self.canvas);
+        let ca = f64::from(self.canvas[0]) / f64::from(self.canvas[1]);
+        let [w, h] = self.window.map(f64::from);
+        let m = f64::from(margin);
+        let (w2, h2) = (w + 2.0 * m, h + 2.0 * m);
+        let zoom = f64::from(self.zoom);
+        let per_unit = if w / h > ca {
+            h / 2.0 * zoom / extent[1]
+        } else {
+            w / 2.0 * zoom / extent[0]
+        };
+        let zoom2 = if w2 / h2 > ca {
+            2.0 * per_unit * extent[1] / h2
+        } else {
+            2.0 * per_unit * extent[0] / w2
+        };
+        View {
+            window: [self.window[0] + 2 * margin, self.window[1] + 2 * margin],
+            zoom: zoom2 as f32,
+            ..*self
+        }
+    }
+
     /// The whole world on `window`, letterboxed (zoom 1).
     pub fn whole(canvas: [u32; 2], window: [u32; 2]) -> View {
         View {
@@ -234,8 +267,12 @@ pub fn pack_bloom_up(source: [u32; 2], radius: f32) -> [u8; BLOOM_UNIFORM_SIZE] 
     bytes
 }
 
+/// The capture remap that reads the whole source (upstream's screen pass).
+pub const IDENTITY_CAPTURE: [f32; 4] = [1.0, 1.0, 0.0, 0.0];
+
 /// Frame assembly's uniforms with no overlays (`packFrameAssemblyUniforms`
-/// with `NO_OVERLAYS`). `bloomed`: a bloom texture is bound. `direct`: the
+/// with `NO_OVERLAYS`), reading the source through `capture` (uv scale and
+/// offset). `bloomed`: a bloom texture is bound. `direct`: the
 /// source is the render target itself, not the accumulator (one sample),
 /// which the shader reads flipped.
 pub fn pack_frame_assembly(
@@ -243,6 +280,7 @@ pub fn pack_frame_assembly(
     look: &Look,
     bloomed: bool,
     direct: bool,
+    capture: [f32; 4],
 ) -> [u8; FRAME_ASSEMBLY_UNIFORM_SIZE] {
     let mut bytes = [0; FRAME_ASSEMBLY_UNIFORM_SIZE];
     let mut f = Floats(&mut bytes);
@@ -252,9 +290,11 @@ pub fn pack_frame_assembly(
     f.f(9, look.brightness);
     f.f(10, look.tonemap_softness.max(0.0));
     f.f(19, if direct { 1.0 } else { 0.0 });
-    // The identity capture remap.
-    f.f(24, 1.0);
-    f.f(25, 1.0);
+    // The capture remap (uv scale, offset): upstream's identity, or ours,
+    // the inner part of a picture drawn with a margin.
+    for (i, v) in capture.iter().enumerate() {
+        f.f(24 + i, *v);
+    }
     bytes
 }
 
@@ -286,6 +326,38 @@ mod tests {
             (p[0] - f64::from(view.pan[0])) / e[0] * z * lb[0],
             (p[1] - f64::from(view.pan[1])) / e[1] * z * lb[1],
         ]
+    }
+
+    /// A view with a margin puts every world point on the same pixel, the
+    /// margin further in, whichever way the window's aspect falls.
+    #[test]
+    fn a_margin_keeps_the_picture() {
+        let pixel = |v: &View, p: [f64; 2]| {
+            let n = world_to_screen_ndc(v, p);
+            [
+                (n[0] * 0.5 + 0.5) * f64::from(v.window[0]),
+                (0.5 - n[1] * 0.5) * f64::from(v.window[1]),
+            ]
+        };
+        for (canvas, window, centre, half) in [
+            ([960, 540], [1920, 1080], [0.0, 0.0], [1.33, 0.75]),
+            ([1920, 540], [1280, 720], [-0.9, 0.0], [0.44, 0.25]),
+            ([1080, 1920], [1080, 1920], [0.0, 0.0], [0.75, 1.33]),
+            ([2000, 600], [600, 600], [0.5, 0.1], [0.3, 0.3]),
+        ] {
+            let v = View::of_rect(canvas, window, centre, half);
+            let m = 64;
+            let wide = v.with_margin(m);
+            assert_eq!(wide.window, [window[0] + 128, window[1] + 128]);
+            for p in [[0.0, 0.0], [0.3, -0.2], [-0.7, 0.4], [1.0, 0.6]] {
+                let (a, b) = (pixel(&v, p), pixel(&wide, p));
+                assert!(
+                    (b[0] - f64::from(m) - a[0]).abs() < 0.05
+                        && (b[1] - f64::from(m) - a[1]).abs() < 0.05,
+                    "{canvas:?} {window:?} {p:?}: {a:?} vs {b:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -421,12 +493,25 @@ mod tests {
         );
 
         let look = Look::default();
-        let a = floats(&pack_frame_assembly(&view, &look, true, true));
+        let a = floats(&pack_frame_assembly(
+            &view,
+            &look,
+            true,
+            true,
+            IDENTITY_CAPTURE,
+        ));
         assert_eq!(a[..8], head);
         assert_eq!(a[8..12], [0.1, 2.0, 2.5, 0.0]);
         assert_eq!(a[19], 1.0);
         assert_eq!(a[24..28], [1.0, 1.0, 0.0, 0.0]);
-        let a = floats(&pack_frame_assembly(&view, &look, false, false));
+        let a = floats(&pack_frame_assembly(
+            &view,
+            &look,
+            false,
+            false,
+            [0.9, 0.8, 0.05, 0.1],
+        ));
         assert_eq!([a[8], a[19]], [0.0, 0.0]);
+        assert_eq!(a[24..28], [0.9, 0.8, 0.05, 0.1]);
     }
 }

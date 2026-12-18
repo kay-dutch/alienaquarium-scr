@@ -78,22 +78,27 @@ pub const FOCUSES: usize = 3;
 
 /// A body stays the one framed while it weighs at least this share of the
 /// heaviest...
-const KEEP: f64 = 0.5;
+const KEEP: f64 = 0.25;
 
 /// ...and is found again within this of where it was (world units; a few
-/// seconds of swimming).
-const FOLLOW: f64 = 0.4;
+/// seconds of swimming, or a merger moving its centre).
+const FOLLOW: f64 = 0.6;
 
 /// The framing moves only when its body is further than this from its
 /// point (world units): a body that wobbles in place leaves it be.
-const SETTLED: f64 = 0.06;
+const SETTLED: f64 = 0.1;
 
-/// The easing's time constant, in seconds: most of a move in a minute.
-const EASE_SECONDS: f64 = 20.0;
+/// The easing's time constant, in seconds: most of a move in a minute and
+/// a half.
+const EASE_SECONDS: f64 = 30.0;
 
 /// The fastest the picture moves, in world units per second (the world is
 /// about 2.7 wide at 16:9): slow enough to read as drift, not a pan.
-const MAX_SPEED: f64 = 0.03;
+const MAX_SPEED: f64 = 0.02;
+
+// (The values above were calmed after busy zoos re-picked their body every
+// ten seconds or so: Comets 8 times in 90 s, Orchids 6, at 0.5, 0.4, 0.06,
+// 20 s, 0.03.)
 
 /// The thirds of every screen of `desk` that `mood` uses, as world
 /// points: a rising mood the bottom left and top right of each screen, a
@@ -310,7 +315,29 @@ impl Framer {
                 (f, spot)
             }
             None if heaviest.share >= LARGE => (*heaviest, Spot::Centre),
-            None => (*heaviest, nearest_third(heaviest.at)),
+            // A new body: of the heavy ones, the one the picture moves
+            // least to frame (weighed by how much lighter it is), so a
+            // pick is a nudge, not a jump across the world.
+            None => {
+                let target = self.target;
+                let cost = |f: &Focus| {
+                    let spot = nearest_third(f.at);
+                    let p = match spot {
+                        Spot::Centre => self.centre,
+                        Spot::Third(i) => points[i.min(points.len() - 1)].at,
+                    };
+                    let moved = distance2([p[0] - f.at[0], p[1] - f.at[1]], target, half);
+                    (moved * heaviest.weight / f.weight.max(1e-9), spot)
+                };
+                focuses
+                    .iter()
+                    .filter(|f| f.weight >= KEEP * heaviest.weight)
+                    .map(|f| (cost(f), *f))
+                    .min_by(|a, b| a.0.0.total_cmp(&b.0.0))
+                    .map_or((*heaviest, nearest_third(heaviest.at)), |((_, spot), f)| {
+                        (f, spot)
+                    })
+            }
         };
         let p = match spot {
             Spot::Centre => self.centre,
