@@ -16,13 +16,14 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use fluoddity_core::desk::{Desk, Rect};
+use fluoddity_core::palette::Palette;
 use fluoddity_core::preset::Preset;
 use fluoddity_gpu::display::Mode as ViewMode;
 use fluoddity_gpu::frame::{Screen, frame};
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
 use fluoddity_gpu::{Display, Gpu, Offscreen, Simulation};
 
-use cli::{Cli, Mode, ViewArg};
+use cli::{Cli, Mode, PaletteArg, ViewArg};
 
 fn init_logging() {
     tracing_subscriber::fmt()
@@ -63,6 +64,18 @@ fn desk(cli: &Cli) -> Desk {
         )],
     };
     Desk::new(screens, cli.texel)
+}
+
+/// A seed from the clock, for what should differ from run to run.
+pub(crate) fn clock_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64)
+}
+
+/// The first random palette's seed, or none for the rainbow.
+fn palette_seed(cli: &Cli) -> Option<u64> {
+    (cli.palette == PaletteArg::Random).then(|| cli.palette_seed.unwrap_or_else(clock_seed))
 }
 
 fn view_mode(cli: &Cli) -> ViewMode {
@@ -107,6 +120,7 @@ fn survey_options<'a>(cli: &Cli, desk: &'a Desk, last_frame_only: bool) -> surve
         at,
         look: cli.look(),
         last_frame_only,
+        palette: palette_seed(cli),
     }
 }
 
@@ -225,6 +239,7 @@ fn dump(cli: &Cli, preset: &Preset, path: &Path) -> Result<()> {
             let size = [px(r.w).max(1) as u32, px(r.h).max(1) as u32];
             let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
             display.mode = view_mode(cli);
+            display.palette = palette_seed(cli).map(Palette::random);
             let at = [px(r.x - b.x) as usize, px(r.y - b.y) as usize];
             (display, Offscreen::new(&gpu, size), size, at)
         })
@@ -317,6 +332,7 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
     simulation.set_layout(cli.layout.into());
     let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
     display.mode = view_mode(cli);
+    display.palette = palette_seed(cli).map(Palette::random);
     let target = Offscreen::new(&gpu, size);
     let view = desk.view(0, size);
     // At most `IN_FLIGHT` frames queued, as a swap chain allows: with no
@@ -469,12 +485,9 @@ fn main() -> Result<()> {
                 }
                 (None, Some(_)) => (vec![presets[index].clone()], 0, None),
                 (None, None) => {
-                    let seed = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(1, |d| d.as_nanos() as u64);
                     let order = fluoddity_core::showcase::shuffled(
                         fluoddity_core::showcase::pool(&presets),
-                        seed,
+                        clock_seed(),
                     );
                     tracing::info!(presets = order.len(), "showcase");
                     let playlist = order.iter().map(|&i| presets[i].clone()).collect();
@@ -495,6 +508,7 @@ fn main() -> Result<()> {
                 presets,
                 interval,
                 fade: secs(cli.fade).unwrap_or_default(),
+                palette: palette_seed(&cli),
             })
         }
     }

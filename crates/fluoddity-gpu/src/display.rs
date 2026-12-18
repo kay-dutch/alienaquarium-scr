@@ -194,6 +194,9 @@ pub struct Display {
     queue: wgpu::Queue,
     /// What it draws.
     pub mode: Mode,
+    /// The colours particles are drawn in; none: the HSV wheel (upstream's
+    /// rainbow).
+    pub palette: Option<fluoddity_core::palette::Palette>,
     size: [u32; 2],
     hdr: Target,
     accum: Target,
@@ -544,6 +547,7 @@ impl Display {
             device: device.clone(),
             queue: queue.clone(),
             mode: Mode::Particles,
+            palette: None,
             size,
             hdr,
             accum,
@@ -591,8 +595,11 @@ impl Display {
         self.direct = samples <= 1;
         self.queue
             .write_buffer(&self.view_uniforms, 0, &d::pack_camera_view(view));
-        self.queue
-            .write_buffer(&self.brush_uniforms, 0, &d::pack_cam_brush(view, config));
+        self.queue.write_buffer(
+            &self.brush_uniforms,
+            0,
+            &d::pack_cam_brush(view, config, self.palette.as_ref()),
+        );
         self.queue
             .write_buffer(&self.accum_uniforms, 0, &d::pack_accumulate(samples));
     }

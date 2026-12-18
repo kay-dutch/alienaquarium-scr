@@ -35,6 +35,15 @@ impl From<LayoutArg> for fluoddity_core::layout::Layout {
     }
 }
 
+/// The colours particles are drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum PaletteArg {
+    /// Upstream's: the full colour wheel, in order.
+    Rainbow,
+    /// Random shades in a random order, drawn per world.
+    Random,
+}
+
 /// How the program was asked to run.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
@@ -221,6 +230,15 @@ pub struct Cli {
     /// Where grid-start presets place their cohorts.
     #[arg(long, value_enum, default_value = "hex")]
     pub layout: LayoutArg,
+
+    /// The colours particles are drawn in (key c: another random palette).
+    #[arg(long, value_enum, default_value = "rainbow")]
+    pub palette: PaletteArg,
+
+    /// The random palette's seed (otherwise from the clock; per world in the
+    /// showcase).
+    #[arg(long, value_name = "N")]
+    pub palette_seed: Option<u64>,
 
     /// Quit after this many seconds (any windowed mode).
     #[arg(long, value_name = "SECS")]

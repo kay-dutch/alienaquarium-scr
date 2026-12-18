@@ -9,6 +9,7 @@ pub mod display;
 pub mod layout;
 pub mod metrics;
 pub mod pack;
+pub mod palette;
 pub mod preset;
 pub mod search;
 pub mod showcase;

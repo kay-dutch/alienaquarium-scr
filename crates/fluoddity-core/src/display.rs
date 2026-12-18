@@ -9,8 +9,9 @@ use crate::config::SimulationConfig;
 pub const CAMERA_VIEW_UNIFORM_SIZE: usize = 48;
 /// Swatch entries in `CamBrushUniforms`.
 pub const SWATCH_COUNT: usize = 40;
-/// Bytes in `CamBrushUniforms` (`camBrush.wgsl`, the particle view).
-pub const CAM_BRUSH_UNIFORM_SIZE: usize = 64 + SWATCH_COUNT * 16;
+/// Bytes in `CamBrushUniforms` (`camBrush.wgsl`, the particle view): the
+/// header, the swatches and our palette.
+pub const CAM_BRUSH_UNIFORM_SIZE: usize = 64 + SWATCH_COUNT * 16 + crate::palette::MAX_STOPS * 16;
 /// Bytes in `AccumulateUniforms`.
 pub const ACCUMULATE_UNIFORM_SIZE: usize = 16;
 /// Bytes in the bloom passes' uniforms.
@@ -141,8 +142,12 @@ pub fn pack_camera_view(view: &View) -> [u8; CAMERA_VIEW_UNIFORM_SIZE] {
 /// The particle view's uniforms (`packCamBrushUniforms`, as the studio
 /// fills them): colour by cohort or by the rule's output, nothing
 /// highlighted, every swatch the config's hue coefficients
-/// (`Orchestrator.appearanceFor`).
-pub fn pack_cam_brush(view: &View, config: &SimulationConfig) -> Vec<u8> {
+/// (`Orchestrator.appearanceFor`); and our `palette` (none: the HSV wheel).
+pub fn pack_cam_brush(
+    view: &View,
+    config: &SimulationConfig,
+    palette: Option<&crate::palette::Palette>,
+) -> Vec<u8> {
     let mut bytes = vec![0; CAM_BRUSH_UNIFORM_SIZE];
     let mut f = Floats(&mut bytes);
     view.write(&mut f);
@@ -154,6 +159,16 @@ pub fn pack_cam_brush(view: &View, config: &SimulationConfig) -> Vec<u8> {
         let base = 16 + i * 4;
         f.f(base + 2, config.color_sensitivity as f32);
         f.f(base + 3, config.color_offset as f32);
+    }
+    if let Some(palette) = palette {
+        let stops = &palette.stops[..palette.stops.len().min(crate::palette::MAX_STOPS)];
+        f.i(14, stops.len() as i32);
+        for (i, c) in stops.iter().enumerate() {
+            let base = 16 + SWATCH_COUNT * 4 + i * 4;
+            f.f(base, c[0]);
+            f.f(base + 1, c[1]);
+            f.f(base + 2, c[2]);
+        }
     }
     bytes
 }
@@ -337,15 +352,23 @@ mod tests {
         config.color_by_cohort = true;
         config.color_sensitivity = 0.25;
         config.color_offset = 0.5;
-        let b = pack_cam_brush(&view, &config);
+        let b = pack_cam_brush(&view, &config, None);
         assert_eq!(b.len(), CAM_BRUSH_UNIFORM_SIZE);
+        assert_eq!(b[56..60], 0i32.to_le_bytes(), "no palette: the wheel");
+        let palette = crate::palette::Palette::random(3);
+        let p = pack_cam_brush(&view, &config, Some(&palette));
+        assert_eq!(p[56..60], (palette.stops.len() as i32).to_le_bytes());
+        let pf = floats(&p);
+        assert_eq!(pf[176..179], palette.stops[0]);
+        assert_eq!(pf[176 + 4..179 + 4], palette.stops[1]);
+        assert_eq!(p[..56], b[..56]);
         let f = floats(&b);
         assert_eq!(f[..8], head);
         assert_eq!([f[8], f[9]], [1.5, 0.045]);
         assert_eq!(i32::from_le_bytes(b[48..52].try_into().unwrap()), 1);
         assert_eq!(f[13], -1.0);
         assert_eq!(f[16..20], [0.0, 0.0, 0.25, 0.5]);
-        assert_eq!(f[f.len() - 4..], [0.0, 0.0, 0.25, 0.5]);
+        assert_eq!(f[172..176], [0.0, 0.0, 0.25, 0.5], "the last swatch");
 
         assert_eq!(floats(&pack_accumulate(4))[0], 0.25);
         assert_eq!(

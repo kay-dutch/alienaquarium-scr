@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/camera/shaders/camBrush.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Unchanged.
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/camera/shaders/camBrush.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (palettes).
 // Particle-cam: one instanced quad per entity, drawn straight to the screen.
 // A port of `camera/shaders/cam_brush.vert` + `cam_brush.frag`, joined into one
 // module because a WebGPU pipeline takes both stages from one place.
@@ -43,7 +43,8 @@ struct CamBrushUniforms {
     // the table below. Left empty rather than reused so a stale read is a
     // visible zero rather than a plausible wrong number.
     sprite     : vec4f,
-    // x: color_mode(i)   y: highlighted cohort (< 0 = none)   zw: reserved
+    // x: color_mode(i)   y: highlighted cohort (< 0 = none)
+    // z: fluoddity-scr: palette stops in use(i), 0 = the HSV wheel   w: reserved
     flags      : vec4f,
     // ONE SLOT'S WHOLE APPEARANCE PER ENTRY, indexed by config_index:
     //
@@ -58,6 +59,10 @@ struct CamBrushUniforms {
     // and left exactly the room the two coefficients needed when appearance
     // became per-config: all four lanes are data now.
     swatches   : array<vec4f, 40>,
+    // fluoddity-scr: the palette the signal modes read hue through instead of
+    // the HSV wheel: `palette_count()` stops, rgb in xyz, evenly spaced round
+    // the hue circle and blended smoothly (see `palette_color`).
+    palette    : array<vec4f, 16>,
 }
 
 @group(0) @binding(0) var<uniform> u : CamBrushUniforms;
@@ -236,6 +241,22 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
 // Duplicated from camera.wgsl deliberately -- the GLSL duplicates it too
 // (`camera.frag:26`, `cam_brush.frag:37`) and it is NOT in common.glsl, so
 // hoisting it would make common.wgsl diverge from the file it mirrors.
+// fluoddity-scr: palettes. The number of stops in use; 0 keeps the HSV wheel.
+fn palette_count() -> i32 { return clamp(bitcast<i32>(u.flags.z), 0, 16); }
+
+// fluoddity-scr: a hue (periodic, like the wheel's) as a colour of the
+// palette: the stops evenly spaced round the circle, each held pure over the
+// middle of its span and blending smoothly into the next over the rest, so a
+// creature's gradients stay smooth whatever order the colours come in, and
+// the blends (which pass near grey between distant hues) stay short.
+fn palette_color(hue: f32) -> vec3f {
+    let n = palette_count();
+    let x = fract(hue) * f32(n);
+    let i = i32(floor(x)) % n;
+    let t = smoothstep(0.3, 0.7, x - floor(x));
+    return mix(u.palette[i].xyz, u.palette[(i + 1) % n].xyz, t);
+}
+
 fn hsv2rgb(c: vec3f) -> vec3f {
     let K = vec4f(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
     let p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
@@ -340,5 +361,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // carries the saturation its author picked. The wash still multiplies it,
     // so a desaturated swatch washes further toward grey when it is outside the
     // highlighted cohort -- which is the highlight doing its job in every mode.
-    return vec4f(hsv2rgb(vec3f(hue, saturation * wash, 1.0)) * kernel * u.sprite.y * dim, 1.0);
+    var rgb = hsv2rgb(vec3f(hue, saturation * wash, 1.0));
+    // fluoddity-scr: the signal modes through the palette, when one is set.
+    if (palette_count() > 0 && mode != MODE_SWATCH) {
+        rgb = mix(vec3f(1.0), palette_color(hue), wash);
+    }
+    return vec4f(rgb * kernel * u.sprite.y * dim, 1.0);
 }
