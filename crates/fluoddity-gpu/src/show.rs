@@ -119,6 +119,11 @@ impl ShowOptions {
 /// maybe 1 sec").
 pub const TURN_SECONDS: f64 = 1.0;
 
+/// How long the old world fades to black, still running, before its page
+/// turns (a page of a stopped world was a visible stop: the owner, "quickly
+/// fade it to black before stopping, and then immediately turn the page").
+pub const CLOSE_SECONDS: f64 = 0.5;
+
 /// One screen of a frame: its display, where it presents, and its index
 /// on the desk.
 #[derive(Debug)]
@@ -144,6 +149,8 @@ pub struct Show {
     first_world: bool,
     /// A change of world asked for (keys), made at the next frame.
     queued: Option<isize>,
+    /// The world fading out, when it began, and the world to play next.
+    closing: Option<(f64, isize)>,
     /// When the page turn began, on the clock.
     turn_start: Option<f64>,
     /// The look of the last frame (the page is kept as it was shown).
@@ -185,6 +192,7 @@ impl Show {
             first_world: true,
             worlds: 0,
             queued: None,
+            closing: None,
             turn_start: None,
             palette,
             palettes: 1,
@@ -362,6 +370,12 @@ impl Show {
         tracing::info!("rainbow");
     }
 
+    /// Whether the first world is still fading in from black (a change
+    /// then needs no fade out: there is next to nothing to fade).
+    fn first_world_fading(&self) -> bool {
+        self.first_world && self.time - self.slot_start < self.options.fade.as_secs_f64()
+    }
+
     /// The view of screen `index` (of `size` pixels) on the desk now.
     fn view(&self, index: usize, size: [u32; 2]) -> Option<View> {
         let desk = self.desk.as_ref()?;
@@ -385,11 +399,26 @@ impl Show {
             && self
                 .slot_seconds()
                 .is_some_and(|slot| self.time - self.slot_start >= slot);
-        let change = self
+        // A change asked for or due: the old world fades to black first
+        // (still running), then its page turns.
+        let asked = self
             .queued
             .take()
-            .or_else(|| due.then_some(self.preset as isize + 1));
+            .or_else(|| (due && self.closing.is_none()).then_some(self.preset as isize + 1));
+        if let Some(index) = asked {
+            if self.simulation.is_some() && !self.first_world_fading() {
+                let start = self.closing.map_or(self.time, |(start, _)| start);
+                self.closing = Some((start, index));
+            } else {
+                self.closing = Some((self.time - CLOSE_SECONDS, index));
+            }
+        }
+        let change = self
+            .closing
+            .filter(|&(start, _)| self.time - start >= CLOSE_SECONDS)
+            .map(|(_, index)| index);
         if let Some(index) = change {
+            self.closing = None;
             if self.simulation.is_some() {
                 let mut encoder = gpu.device.create_command_encoder(&Default::default());
                 for o in outputs.iter_mut() {
@@ -410,6 +439,10 @@ impl Show {
                 None,
                 self.options.fade,
             );
+        }
+        if let Some((start, _)) = self.closing {
+            let t = ((self.time - start) / CLOSE_SECONDS).clamp(0.0, 1.0) as f32;
+            look.brightness *= 1.0 - t * t * (3.0 - 2.0 * t);
         }
         self.last_look = look;
         let turn = self

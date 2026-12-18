@@ -379,7 +379,14 @@ fn dump(
         headless: true,
         tour: None,
     });
-    show.build(&gpu, desk, 0);
+    // The main screen is the one at the desktop's origin, as on a real
+    // desk (large bodies are centred on it, captions show there).
+    let reference = desk
+        .screens
+        .iter()
+        .position(|r| r.x == 0.0 && r.y == 0.0)
+        .unwrap_or(0);
+    show.build(&gpu, desk, reference);
 
     let started = Instant::now();
     for _ in 0..frames {
@@ -392,7 +399,7 @@ fn dump(
                 index,
             })
             .collect();
-        show.frame(&gpu, &mut list, 0, 1.0 / f64::from(fps));
+        show.frame(&gpu, &mut list, reference, 1.0 / f64::from(fps));
         drop(list);
         wait(&gpu)?;
     }
