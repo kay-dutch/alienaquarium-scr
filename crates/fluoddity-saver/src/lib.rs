@@ -1288,8 +1288,9 @@ thread_local! {
 
 /// The collections the Play popup offers before the worlds: their titles
 /// and their `play` values.
-const COLLECTIONS: [(&str, &str); 4] = [
-    ("Showcase", "showcase"),
+const COLLECTIONS: [(&str, &str); 5] = [
+    ("Best", "best"),
+    ("Showcase (a quick tour)", "showcase"),
     ("Giants", "giants"),
     ("Finds", "finds"),
     ("All", "all"),
@@ -1669,7 +1670,7 @@ impl SettingsSheet {
                 .get(index(&iv.play))
                 .cloned()
                 .flatten()
-                .unwrap_or_else(|| "showcase".to_owned()),
+                .unwrap_or_else(|| "best".to_owned()),
             interval: INTERVAL_CHOICES
                 .get(index(&iv.interval))
                 .copied()
@@ -1702,11 +1703,13 @@ impl SettingsSheet {
         self.ivars().window.clone()
     }
 
-    /// The interval only for a collection: one world plays without end.
+    /// The interval only for a collection played at it: one world plays
+    /// without end, the showcase's tour has its own short slots.
     fn update_interval(&self) {
         let iv = self.ivars();
         let index = iv.play.indexOfSelectedItem().max(0) as usize;
-        iv.interval.setEnabled(index < COLLECTIONS.len());
+        let tour = COLLECTIONS.get(index).is_some_and(|c| c.1 == "showcase");
+        iv.interval.setEnabled(index < COLLECTIONS.len() && !tour);
     }
 
     /// If this sheet is still up, save what it shows and close it, giving

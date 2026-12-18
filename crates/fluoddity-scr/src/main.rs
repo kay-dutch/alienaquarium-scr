@@ -313,6 +313,7 @@ fn dump(
         fps,
         texel: cli.texel,
         headless: true,
+        tour: None,
     });
     show.build(&gpu, desk, 0);
 
@@ -568,7 +569,7 @@ fn main() -> Result<()> {
             // without end), else the settings' `play` (a collection,
             // shuffled, or one preset).
             let interval = secs(cli.interval.unwrap_or(f64::from(settings.interval) * 60.0));
-            let (presets, index, interval) = match (&cli.only, &cli.preset) {
+            let (presets, index, interval, tour) = match (&cli.only, &cli.preset) {
                 (Some(names), _) => {
                     let chosen = names
                         .iter()
@@ -584,20 +585,23 @@ fn main() -> Result<()> {
                         .iter()
                         .position(|p| p.name.eq_ignore_ascii_case(wanted))
                         .unwrap_or(0);
-                    (chosen, at, interval)
+                    (chosen, at, interval, None)
                 }
-                (None, Some(_)) => (vec![presets[index].clone()], 0, None),
+                (None, Some(_)) => (vec![presets[index].clone()], 0, None, None),
                 (None, None) => {
                     let play = Play::parse(&settings.play, &presets);
                     let pool = play.pool(&presets);
                     if let Play::One(_) = play {
                         let playlist = pool.iter().map(|&i| presets[i].clone()).collect();
-                        (playlist, 0, None)
+                        (playlist, 0, None, None)
                     } else {
-                        let order = fluoddity_core::showcase::shuffled(pool, clock_seed());
-                        tracing::info!(play = play.name(), presets = order.len(), "showcase");
+                        let seed = clock_seed();
+                        let order = fluoddity_core::showcase::shuffled(pool, seed);
+                        tracing::info!(play = play.name(), presets = order.len(), "playlist");
                         let playlist = order.iter().map(|&i| presets[i].clone()).collect();
-                        (playlist, 0, interval)
+                        // The showcase: a quick tour, not the interval.
+                        let tour = (play == Play::Showcase).then_some(seed);
+                        (playlist, 0, interval, tour)
                     }
                 }
             };
@@ -620,6 +624,7 @@ fn main() -> Result<()> {
                     fps: settings.fps,
                     texel: cli.texel,
                     headless: false,
+                    tour,
                 },
                 view: view_mode(&cli),
                 exit_after: cli.exit_after(),

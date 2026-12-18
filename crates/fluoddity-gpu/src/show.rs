@@ -62,7 +62,14 @@ pub struct ShowOptions {
     pub texel: f64,
     /// Headless: wait for the framing's counts (reproducible frames).
     pub headless: bool,
+    /// A quick tour (the showcase): each world [`TOUR_SECONDS`], drawn
+    /// from this seed, instead of the interval.
+    pub tour: Option<u64>,
 }
+
+/// How long each world plays in the tour, at least and at most (the
+/// owner: 5-7 seconds, then "10 or 12 seconds").
+pub const TOUR_SECONDS: (f64, f64) = (10.0, 12.0);
 
 impl ShowOptions {
     /// How `settings` play: the playlist from `presets` (a collection
@@ -87,6 +94,7 @@ impl ShowOptions {
                 Some(Duration::from_secs(u64::from(settings.interval) * 60)),
             ),
         };
+        let tour = (play == Play::Showcase).then_some(seed);
         ShowOptions {
             presets: order.iter().map(|&i| presets[i].clone()).collect(),
             preset: 0,
@@ -102,6 +110,7 @@ impl ShowOptions {
             fps: settings.fps,
             texel: 2.0,
             headless: false,
+            tour,
         }
     }
 }
@@ -139,6 +148,8 @@ pub struct Show {
     turn_start: Option<f64>,
     /// The look of the last frame (the page is kept as it was shown).
     last_look: Look,
+    /// Worlds played so far (the tour's slots are drawn by it).
+    worlds: u64,
     palette: Option<Palette>,
     palettes: u64,
     captions: Timeline,
@@ -172,6 +183,7 @@ impl Show {
             time: 0.0,
             slot_start: 0.0,
             first_world: true,
+            worlds: 0,
             queued: None,
             turn_start: None,
             palette,
@@ -273,15 +285,32 @@ impl Show {
         if let Some(framing) = &mut self.framing {
             framing.reset(preset.saved.world.boundary == Boundary::Wrap);
         }
+        self.worlds += 1;
         if self.options.title.is_some() {
+            // Over the old world's name; in the tour, gone before the
+            // next world comes.
             let with: Vec<&Preset> = self.options.with.iter().collect();
-            self.captions.show(
-                subtitles::of_world(&preset, &with),
-                self.time,
-                subtitles::WORLD_SECONDS,
-            );
+            let lasts = self.slot_seconds().map_or(subtitles::WORLD_SECONDS, |s| {
+                subtitles::WORLD_SECONDS.min(s - 0.5)
+            });
+            self.captions
+                .cut_in(subtitles::of_world(&preset, &with), self.time, lasts);
         }
         self.next_palette();
+    }
+
+    /// How long the world playing plays, in seconds: its tour slot (drawn
+    /// from the tour's seed and the world's number), else the interval
+    /// (giants twice); none: without end.
+    fn slot_seconds(&self) -> Option<f64> {
+        if let Some(seed) = self.options.tour {
+            let mut rng = fluoddity_core::search::Rng::new(seed ^ self.worlds.wrapping_mul(0x9e37));
+            let (least, most) = TOUR_SECONDS;
+            return Some(least + (most - least) * rng.unit());
+        }
+        self.options
+            .interval
+            .map(|base| fluoddity_core::showcase::slot(self.current(), base).as_secs_f64())
     }
 
     /// The next preset, from the next frame (with a page turn).
@@ -352,12 +381,10 @@ impl Show {
     pub fn frame(&mut self, gpu: &Gpu, outputs: &mut [Output<'_>], reference: usize, dt: f64) {
         self.time += dt.max(0.0);
         let many = self.options.presets.len() > 1;
-        let slot = self
-            .options
-            .interval
-            .map(|base| fluoddity_core::showcase::slot(self.current(), base));
-        let due =
-            many && slot.is_some_and(|slot| self.time - self.slot_start >= slot.as_secs_f64());
+        let due = many
+            && self
+                .slot_seconds()
+                .is_some_and(|slot| self.time - self.slot_start >= slot);
         let change = self
             .queued
             .take()

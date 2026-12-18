@@ -209,8 +209,9 @@ pub struct Cli {
     #[arg(long, value_name = "SECS")]
     pub interval: Option<f64>,
 
-    /// What the window modes play: "showcase", "giants", "finds", "all"
-    /// or a preset's name (default: the settings').
+    /// What the window modes play: "best", "showcase" (a quick tour),
+    /// "giants", "finds", "all" or a preset's name (default: the
+    /// settings').
     #[arg(long, value_name = "NAME")]
     pub play: Option<String>,
 

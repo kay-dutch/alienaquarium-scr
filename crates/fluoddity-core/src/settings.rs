@@ -46,7 +46,10 @@ pub enum FramingChoice {
 /// What plays, as the `play` setting names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Play {
-    /// The showcase: the finds and the favourites, shuffled.
+    /// The best: the finds, the favourites and the giants, shuffled, each
+    /// for the interval.
+    Best,
+    /// The showcase: the best as a quick tour, 10-12 seconds each.
     Showcase,
     /// The big single organisms, shuffled.
     Giants,
@@ -63,20 +66,22 @@ impl Play {
     /// case); anything else is the showcase.
     pub fn parse(play: &str, presets: &[Preset]) -> Play {
         match play.to_ascii_lowercase().as_str() {
-            "showcase" | "" => Play::Showcase,
+            "best" | "" => Play::Best,
+            "showcase" => Play::Showcase,
             "giants" => Play::Giants,
             "finds" => Play::Finds,
             "all" => Play::All,
             _ => presets
                 .iter()
                 .find(|p| p.name.eq_ignore_ascii_case(play))
-                .map_or(Play::Showcase, |p| Play::One(p.name.clone())),
+                .map_or(Play::Best, |p| Play::One(p.name.clone())),
         }
     }
 
     /// The setting's text for this.
     pub fn name(&self) -> &str {
         match self {
+            Play::Best => "best",
             Play::Showcase => "showcase",
             Play::Giants => "giants",
             Play::Finds => "finds",
@@ -94,7 +99,7 @@ impl Play {
                 .collect()
         };
         match self {
-            Play::Showcase => crate::showcase::pool(presets),
+            Play::Best | Play::Showcase => crate::showcase::pool(presets),
             Play::Giants => named(crate::showcase::GIANTS),
             Play::Finds => (0..presets.len())
                 .filter(|&i| presets[i].category == "Found")
@@ -111,8 +116,8 @@ impl Play {
 pub struct Settings {
     /// Layout version of the file.
     pub version: u32,
-    /// What plays: "showcase", "giants", "finds", "all", or a preset's
-    /// name (see [`Play`]).
+    /// What plays: "best", "showcase" (a quick tour), "giants", "finds",
+    /// "all", or a preset's name (see [`Play`]).
     pub play: String,
     /// Minutes each world plays (giants twice as long).
     pub interval: u32,
@@ -134,7 +139,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             version: VERSION,
-            play: "showcase".to_owned(),
+            play: "best".to_owned(),
             interval: 3,
             palette: PaletteChoice::Animal,
             framing: FramingChoice::Rising,
@@ -286,7 +291,8 @@ impl Settings {
         let body = toml::to_string_pretty(self)?;
         Ok(format!(
             "# Alien Aquarium settings. Keys:\n\
-             #   play       \"showcase\", \"giants\", \"finds\", \"all\", or a world's name\n\
+             #   play       \"best\", \"showcase\" (a quick tour), \"giants\", \"finds\",\n\
+             #              \"all\", or a world's name\n\
              #   interval   minutes each world plays: 1, 2, 3, 5 or 10 (giants twice)\n\
              #   palette    \"animal\", \"random\" or \"rainbow\"\n\
              #   framing    \"rising\", \"falling\", \"thirds\" or \"off\"\n\
@@ -327,7 +333,9 @@ mod tests {
         // test is here to make that choice deliberate.
         let d = Settings::default();
         assert_eq!(d.version, 1);
-        assert_eq!(d.play, "showcase");
+        // The owner: the showcase is a quick tour, ordinary runs follow
+        // the interval.
+        assert_eq!(d.play, "best");
         assert_eq!(d.interval, 3);
         // The owner, 2026-12-18: animal palettes by default.
         assert_eq!(d.palette, PaletteChoice::Animal);
@@ -384,12 +392,14 @@ mod tests {
     fn play_names_collections_and_presets() {
         let presets = crate::preset::shipped();
         assert_eq!(Play::parse("Showcase", &presets), Play::Showcase);
+        assert_eq!(Play::parse("best", &presets), Play::Best);
+        assert_eq!(Play::Best.pool(&presets), Play::Showcase.pool(&presets));
         assert_eq!(Play::parse("giants", &presets), Play::Giants);
         assert_eq!(
             Play::parse("caterpillars", &presets),
             Play::One("Caterpillars".into())
         );
-        assert_eq!(Play::parse("no such world", &presets), Play::Showcase);
+        assert_eq!(Play::parse("no such world", &presets), Play::Best);
         assert_eq!(
             Play::Giants.pool(&presets).len(),
             crate::showcase::GIANTS.len()

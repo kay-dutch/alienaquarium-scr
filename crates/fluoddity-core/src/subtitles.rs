@@ -143,6 +143,14 @@ impl Timeline {
         self.shows.push((caption, start, lasts));
     }
 
+    /// Show `caption` for `lasts` seconds from `at`, over whatever shows
+    /// then (a new world's name: the old one's is over); waiting captions
+    /// are dropped.
+    pub fn cut_in(&mut self, caption: Caption, at: f64, lasts: f64) {
+        self.shows.retain(|&(_, start, _)| start <= at);
+        self.shows.push((caption, at, lasts));
+    }
+
     /// The caption showing at `t` and its opacity.
     pub fn at(&self, t: f64) -> Option<(&Caption, f32)> {
         self.shows
@@ -306,6 +314,18 @@ mod tests {
         t.show(w1, 0.0, 6.0);
         t.show(w2.clone(), 1.0, 6.0);
         assert_eq!(t.at(4.5).unwrap(), (&w2, 1.0));
+    }
+
+    #[test]
+    fn a_cut_in_caption_shows_at_once() {
+        let w1 = Caption::world("One", "");
+        let w2 = Caption::world("Two", "");
+        let mut t = Timeline::default();
+        t.show(w1.clone(), 0.0, 6.0);
+        t.cut_in(w2.clone(), 4.0, 6.0);
+        assert_eq!(t.at(3.0).unwrap().0, &w1);
+        assert_eq!(t.at(4.5).unwrap().0, &w2);
+        assert_eq!(t.at(7.0).unwrap(), (&w2, 1.0));
     }
 
     #[test]
