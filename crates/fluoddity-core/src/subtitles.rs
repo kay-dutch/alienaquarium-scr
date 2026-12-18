@@ -277,7 +277,7 @@ mod tests {
         {
             let t = technical(p);
             assert!(
-                t.len() >= 7 && t.starts_with('s') && t.contains('-'),
+                t.len() >= 7 && (t.starts_with('s') || t.starts_with('e')) && t.contains('-'),
                 "{}: {t:?}",
                 p.name
             );

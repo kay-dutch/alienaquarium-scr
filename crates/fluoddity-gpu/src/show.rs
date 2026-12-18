@@ -64,6 +64,48 @@ pub struct ShowOptions {
     pub headless: bool,
 }
 
+impl ShowOptions {
+    /// How `settings` play: the playlist from `presets` (a collection
+    /// shuffled from `seed`, or one preset without end), the interval, the
+    /// palettes (from `seed`), the framing, the captions (the title card
+    /// naming `title`, the name and version) and the frame rate; the rest
+    /// as the app's defaults (10 sub-steps, 2 points a texel, no motion
+    /// blur, bloom, the honeycomb, a 2 s fade in).
+    pub fn from_settings(
+        settings: &fluoddity_core::settings::Settings,
+        presets: &[Preset],
+        seed: u64,
+        title: (String, String),
+    ) -> ShowOptions {
+        use fluoddity_core::settings::Play;
+        let play = Play::parse(&settings.play, presets);
+        let pool = play.pool(presets);
+        let (order, interval) = match play {
+            Play::One(_) => (pool, None),
+            _ => (
+                fluoddity_core::showcase::shuffled(pool, seed),
+                Some(Duration::from_secs(u64::from(settings.interval) * 60)),
+            ),
+        };
+        ShowOptions {
+            presets: order.iter().map(|&i| presets[i].clone()).collect(),
+            preset: 0,
+            interval,
+            fade: Duration::from_secs(2),
+            palette: settings.palette_kind().map(|kind| (kind, seed)),
+            framing: settings.mood(),
+            with: Vec::new(),
+            title: settings.subtitles.then_some(title),
+            look: Look::default(),
+            steps: 10,
+            layout: Layout::default(),
+            fps: settings.fps,
+            texel: 2.0,
+            headless: false,
+        }
+    }
+}
+
 /// How long a page turn takes, in seconds (the owner: 2, then "shorter,
 /// maybe 1 sec").
 pub const TURN_SECONDS: f64 = 1.0;

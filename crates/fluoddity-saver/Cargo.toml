@@ -1,0 +1,34 @@
+[package]
+name = "fluoddity-saver"
+description = "macOS screen saver bundle (AlienAquarium.saver) for Alien Aquarium"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "fluoddity_saver"
+crate-type = ["cdylib"]
+
+# Everything is macOS only: on other systems the crate is empty.
+[target.'cfg(target_os = "macos")'.dependencies]
+fluoddity-core = { path = "../fluoddity-core" }
+fluoddity-gpu = { path = "../fluoddity-gpu" }
+wgpu.workspace = true
+anyhow.workspace = true
+image.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSGeometry", "NSCoder", "NSDate", "NSString", "NSArray", "NSEnumerator", "NSNotification", "NSDistributedNotificationCenter", "NSDictionary", "NSValue", "NSRunLoop", "NSObjCRuntime"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "NSResponder", "NSGraphicsContext", "NSGraphics", "NSColor", "NSWindow", "NSPanel", "NSScreen", "NSButton", "NSControl", "NSCell", "NSButtonCell", "NSPopUpButton", "NSMenu", "NSMenuItem", "NSTextField", "NSUserInterfaceValidation", "NSBitmapImageRep", "NSImageRep", "NSWorkspace", "NSFont", "NSText", "NSRunningApplication", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-screen-saver = { version = "0.3", default-features = false, features = ["std", "ScreenSaverView", "objc2-app-kit"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
+objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "libc", "objc2-core-foundation"] }
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLResource", "MTLPixelFormat", "MTLTypes", "MTLAllocation", "objc2-io-surface"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CATransaction", "CAMediaTiming", "CABase", "CADisplayLink", "CAFrameRateRange", "objc2-core-foundation"] }
+
+[build-dependencies]
+cc = "1"
+
+[lints]
+workspace = true

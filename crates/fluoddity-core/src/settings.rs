@@ -255,6 +255,25 @@ impl Settings {
         self
     }
 
+    /// The kind of palette, none for the rainbow.
+    pub fn palette_kind(&self) -> Option<crate::palette::Kind> {
+        match self.palette {
+            PaletteChoice::Animal => Some(crate::palette::Kind::Animal),
+            PaletteChoice::Random => Some(crate::palette::Kind::Random),
+            PaletteChoice::Rainbow => None,
+        }
+    }
+
+    /// The framing's mood, none for no framing.
+    pub fn mood(&self) -> Option<crate::framing::Mood> {
+        match self.framing {
+            FramingChoice::Rising => Some(crate::framing::Mood::Rising),
+            FramingChoice::Falling => Some(crate::framing::Mood::Falling),
+            FramingChoice::Thirds => Some(crate::framing::Mood::Even),
+            FramingChoice::Off => None,
+        }
+    }
+
     /// Which of `connected` screens (left to right) run it: see
     /// [`screens_on`].
     pub fn screens_on(&self, connected: usize) -> Vec<bool> {

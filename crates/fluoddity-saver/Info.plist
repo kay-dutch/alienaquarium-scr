@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>AlienAquarium</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.kay-dutch.alienaquarium</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Alien Aquarium</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>MIT. Built on Fluoddity by aphid91 and Fluoddity-Web by Jesse Gelders (MIT).</string>
+	<key>NSPrincipalClass</key>
+	<string>AlienAquariumView</string>
+	<key>ScreenSaverThumbnail</key>
+	<string>thumbnail</string>
+</dict>
+</plist>

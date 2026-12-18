@@ -27,7 +27,7 @@ use fluoddity_gpu::show::{Output, Show, ShowOptions};
 use fluoddity_gpu::{Display, Gpu, Offscreen, Simulation};
 
 use cli::{Cli, Mode, ViewArg};
-use fluoddity_core::settings::{FramingChoice, PaletteChoice, Play, Settings};
+use fluoddity_core::settings::{PaletteChoice, Play, Settings};
 
 fn init_logging() {
     tracing_subscriber::fmt()
@@ -83,12 +83,9 @@ pub(crate) fn clock_seed() -> u64 {
 /// The kind of palette and the first one's seed (`--palette-seed`, else
 /// the clock), or none for the rainbow.
 fn palette_choice(settings: &Settings, cli: &Cli) -> Option<(Kind, u64)> {
-    let kind = match settings.palette {
-        PaletteChoice::Rainbow => return None,
-        PaletteChoice::Random => Kind::Random,
-        PaletteChoice::Animal => Kind::Animal,
-    };
-    Some((kind, cli.palette_seed.unwrap_or_else(clock_seed)))
+    settings
+        .palette_kind()
+        .map(|kind| (kind, cli.palette_seed.unwrap_or_else(clock_seed)))
 }
 
 /// The survey's and search's palette: the rainbow unless `--palette` says
@@ -103,12 +100,7 @@ fn tool_palette(cli: &Cli) -> Option<(Kind, u64)> {
 
 /// The framing's mood, or none for no framing.
 fn framing_mood(settings: &Settings) -> Option<Mood> {
-    match settings.framing {
-        FramingChoice::Rising => Some(Mood::Rising),
-        FramingChoice::Falling => Some(Mood::Falling),
-        FramingChoice::Thirds => Some(Mood::Even),
-        FramingChoice::Off => None,
-    }
+    settings.mood()
 }
 
 fn view_mode(cli: &Cli) -> ViewMode {
