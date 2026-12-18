@@ -73,6 +73,9 @@ pub struct View {
     pub pan: [f32; 2],
     /// Magnification.
     pub zoom: f32,
+    /// The world drawn shifted by this (world units), wrapped round; zero
+    /// but in a world that wraps (see [`crate::framing`]).
+    pub shift: [f32; 2],
 }
 
 impl View {
@@ -94,6 +97,7 @@ impl View {
             window,
             pan: centre,
             zoom: zoom as f32,
+            shift: [0.0; 2],
         }
     }
 
@@ -104,6 +108,7 @@ impl View {
             window,
             pan: [0.0, 0.0],
             zoom: 1.0,
+            shift: [0.0; 2],
         }
     }
 
@@ -135,7 +140,11 @@ impl Floats<'_> {
 /// The trail view's uniforms (`packCameraViewUniforms`).
 pub fn pack_camera_view(view: &View) -> [u8; CAMERA_VIEW_UNIFORM_SIZE] {
     let mut bytes = [0; CAMERA_VIEW_UNIFORM_SIZE];
-    view.write(&mut Floats(&mut bytes));
+    let mut f = Floats(&mut bytes);
+    view.write(&mut f);
+    // Ours: the framing shift in `flags.xy`.
+    f.f(8, view.shift[0]);
+    f.f(9, view.shift[1]);
     bytes
 }
 
@@ -153,6 +162,9 @@ pub fn pack_cam_brush(
     view.write(&mut f);
     f.f(8, SPRITE_SIZE);
     f.f(9, PARTICLE_ALPHA);
+    // Ours: the framing shift in `sprite.zw`.
+    f.f(10, view.shift[0]);
+    f.f(11, view.shift[1]);
     f.i(12, config.color_by_cohort.into());
     f.f(13, -1.0);
     for i in 0..SWATCH_COUNT {
@@ -296,6 +308,7 @@ mod tests {
                 window: [window[0] as u32, window[1] as u32],
                 pan: [pan[0] as f32, pan[1] as f32],
                 zoom: case["zoom"].as_f64().unwrap() as f32,
+                shift: [0.0; 2],
             };
             let out = world_to_screen_ndc(&view, [p[0], p[1]]);
             let want = get("out");
@@ -346,15 +359,24 @@ mod tests {
             window: [800, 600],
             pan: [0.25, -0.5],
             zoom: 2.0,
+            shift: [0.0; 2],
         };
         let head = [1024.0, 512.0, 800.0, 600.0, 0.25, -0.5, 2.0, 0.0];
         assert_eq!(floats(&pack_camera_view(&view))[..8], head);
+        let shifted = View {
+            shift: [0.5, -0.25],
+            ..view
+        };
+        assert_eq!(floats(&pack_camera_view(&shifted))[8..10], [0.5, -0.25]);
 
         let mut config = crate::preset::find("Starcrossed").unwrap().saved.configs[0].clone();
         config.color_by_cohort = true;
         config.color_sensitivity = 0.25;
         config.color_offset = 0.5;
         let b = pack_cam_brush(&view, &config, None);
+        let sb = pack_cam_brush(&shifted, &config, None);
+        assert_eq!(floats(&sb)[10..12], [0.5, -0.25]);
+        assert_eq!(floats(&b)[10..12], [0.0, 0.0]);
         assert_eq!(b.len(), CAM_BRUSH_UNIFORM_SIZE);
         assert_eq!(b[56..60], 0i32.to_le_bytes(), "no palette: the wheel");
         let palette = crate::palette::Palette::random(3);

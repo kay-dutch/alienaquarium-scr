@@ -6,6 +6,7 @@ pub mod blur;
 pub mod config;
 pub mod desk;
 pub mod display;
+pub mod framing;
 pub mod layout;
 pub mod metrics;
 pub mod pack;

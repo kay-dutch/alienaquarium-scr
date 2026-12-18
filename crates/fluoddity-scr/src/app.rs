@@ -15,8 +15,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use fluoddity_core::config::Boundary;
 use fluoddity_core::desk::{Desk, Rect};
 use fluoddity_core::display::Look;
+use fluoddity_core::framing::Mood;
 use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
 use fluoddity_gpu::display::Mode as ViewMode;
@@ -31,6 +33,7 @@ use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
 
 use crate::cli::Mode;
+use crate::framing::Framing;
 use crate::{clock_seed, power, present, priority};
 
 /// What to run and how.
@@ -67,6 +70,9 @@ pub struct Options {
     /// the next, a: animal or random); none: upstream's rainbow (key w goes
     /// back to it).
     pub palette: Option<(Kind, u64)>,
+    /// Shift wrapping worlds to put their bodies on the thirds, preferring
+    /// this mood; none: no framing.
+    pub framing: Option<Mood>,
 }
 
 /// Where a window's screen sits on the desk.
@@ -127,6 +133,8 @@ pub struct App {
     /// many palettes have been drawn.
     palette: Option<Palette>,
     palettes: u64,
+    /// The world's framing (built with the world).
+    framing: Option<Framing>,
     /// Shared with the pacing thread.
     pace: Arc<Pace>,
     frames: u64,
@@ -425,6 +433,11 @@ impl App {
             preset = preset.name,
             "world"
         );
+        self.framing = self.options.framing.map(|mood| {
+            let mut f = Framing::new(&gpu.device, &gpu.queue, &simulation, &desk, mood);
+            f.reset(preset.saved.world.boundary == Boundary::Wrap);
+            f
+        });
         self.desk = Some(desk);
         self.simulation = Some(simulation);
     }
@@ -511,6 +524,9 @@ impl App {
         tracing::info!(category = %preset.category, name = %preset.name, "preset");
         if let Some(simulation) = &mut self.simulation {
             simulation.set_preset(&preset.saved.configs[0], preset.saved.world);
+        }
+        if let Some(framing) = &mut self.framing {
+            framing.reset(preset.saved.world.boundary == Boundary::Wrap);
         }
         self.next_palette();
     }
@@ -642,6 +658,16 @@ impl App {
         else {
             return;
         };
+        let shift = match &mut self.framing {
+            Some(framing) => {
+                let dt = 1.0 / f64::from(self.options.fps.max(1));
+                if let Err(e) = framing.step(&gpu.device, &gpu.queue, dt, false) {
+                    tracing::warn!(error = %e, "framing");
+                }
+                framing.shift()
+            }
+            None => [0.0; 2],
+        };
         let mut textures = Vec::with_capacity(self.screens.len());
         for (i, screen) in self.screens.iter_mut().enumerate() {
             textures.push(acquire(
@@ -669,7 +695,10 @@ impl App {
             .enumerate()
             .filter_map(|(i, (screen, target))| {
                 let target = target.as_ref()?;
-                let view = desk.view(i, [screen.config.width, screen.config.height]);
+                let view = fluoddity_core::display::View {
+                    shift,
+                    ..desk.view(i, [screen.config.width, screen.config.height])
+                };
                 Some(FrameScreen {
                     display: &mut screen.display,
                     view,
@@ -1114,6 +1143,7 @@ pub fn run(options: Options) -> Result<()> {
         preset: options.preset,
         palette,
         palettes: 1,
+        framing: None,
         options,
         instance: fluoddity_gpu::gpu::instance(),
         gpu: None,

@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/camera/shaders/camBrush.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (palettes).
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/camera/shaders/camBrush.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (palettes, framing).
 // Particle-cam: one instanced quad per entity, drawn straight to the screen.
 // A port of `camera/shaders/cam_brush.vert` + `cam_brush.frag`, joined into one
 // module because a WebGPU pipeline takes both stages from one place.
@@ -36,7 +36,8 @@ const MODE_SWATCH: i32   = 2;
 struct CamBrushUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
     camera     : vec4f,   // xy: pan   z: zoom   w: reserved
-    // x: sprite_size   y: particle_alpha   zw: unused
+    // x: sprite_size   y: particle_alpha
+    // zw: fluoddity-scr: the framing shift (world units), 0 = none
     //
     // `z` HELD ONE COLOUR SENSITIVITY FOR THE WHOLE FRAME, taken from the
     // master slot. It is unwritten now that every slot carries its own -- see
@@ -181,7 +182,14 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
         return dead;
     }
 
-    let entity_pos = e_pos(e);
+    // fluoddity-scr: framing. The world is drawn shifted by `sprite.zw` and
+    // wrapped round, which on a torus moves only where things sit on screen
+    // (the rule of thirds; `framing.rs`). The host leaves it zero unless the
+    // world wraps.
+    var entity_pos = e_pos(e);
+    if (any(u.sprite.zw != vec2f(0.0))) {
+        entity_pos = world_wrap(entity_pos + u.sprite.zw, u.canvas_res.xy);
+    }
     let entity_vel = e_vel(e);
     let size = e_size(e) * u.sprite.x;
 

@@ -5,6 +5,7 @@
 
 mod app;
 mod cli;
+mod framing;
 mod power;
 mod present;
 mod priority;
@@ -16,6 +17,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use fluoddity_core::desk::{Desk, Rect};
+use fluoddity_core::framing::Mood;
 use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
 use fluoddity_gpu::display::Mode as ViewMode;
@@ -23,7 +25,7 @@ use fluoddity_gpu::frame::{Screen, frame};
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
 use fluoddity_gpu::{Display, Gpu, Offscreen, Simulation};
 
-use cli::{Cli, Mode, PaletteArg, ViewArg};
+use cli::{Cli, FramingArg, Mode, PaletteArg, ViewArg};
 
 fn init_logging() {
     tracing_subscriber::fmt()
@@ -81,6 +83,16 @@ fn palette_choice(cli: &Cli) -> Option<(Kind, u64)> {
         PaletteArg::Animal => Kind::Animal,
     };
     Some((kind, cli.palette_seed.unwrap_or_else(clock_seed)))
+}
+
+/// The framing's mood, or none for no framing.
+fn framing_mood(cli: &Cli) -> Option<Mood> {
+    match cli.framing {
+        FramingArg::Rising => Some(Mood::Rising),
+        FramingArg::Falling => Some(Mood::Falling),
+        FramingArg::Thirds => Some(Mood::Even),
+        FramingArg::Off => None,
+    }
 }
 
 /// The first palette from the command line.
@@ -255,14 +267,30 @@ fn dump(cli: &Cli, preset: &Preset, path: &Path) -> Result<()> {
         })
         .collect();
 
+    let mut framing = framing_mood(cli).map(|mood| {
+        let mut f = framing::Framing::new(&gpu.device, &gpu.queue, &simulation, &desk, mood);
+        f.reset(preset.saved.world.boundary == fluoddity_core::config::Boundary::Wrap);
+        f
+    });
+
     let started = Instant::now();
     for _ in 0..frames {
+        let shift = match &mut framing {
+            Some(f) => {
+                f.step(&gpu.device, &gpu.queue, 1.0 / f64::from(cli.fps), true)?;
+                f.shift()
+            }
+            None => [0.0; 2],
+        };
         let mut screens: Vec<Screen<'_>> = outputs
             .iter_mut()
             .enumerate()
             .map(|(i, (display, target, size, _))| Screen {
                 display,
-                view: desk.view(i, *size),
+                view: fluoddity_core::display::View {
+                    shift,
+                    ..desk.view(i, *size)
+                },
                 target: target.view(),
             })
             .collect();
@@ -519,6 +547,7 @@ fn main() -> Result<()> {
                 interval,
                 fade: secs(cli.fade).unwrap_or_default(),
                 palette: palette_choice(&cli),
+                framing: framing_mood(&cli),
             })
         }
     }

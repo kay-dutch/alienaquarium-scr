@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/camera/shaders/camera.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Unchanged.
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/camera/shaders/camera.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (framing).
 // Present pass for TRAIL mode: sample the canvas through the camera transform
 // and colorize it. A port of `camera/shaders/camera.frag`.
 //
@@ -17,7 +17,7 @@ const CANVAS_GAIN: f32 = 24.0;
 struct CameraViewUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
     camera     : vec4f,   // xy: pan   z: zoom   w: reserved
-    flags      : vec4f,   // reserved; TRAIL has no int state
+    flags      : vec4f,   // fluoddity-scr: xy the framing shift (world units); zw reserved
 }
 
 @group(0) @binding(0) var<uniform> u : CameraViewUniforms;
@@ -67,7 +67,15 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
     // Stored canvas values ride CANVAS_VALUE_SCALE above their physical meaning
     // (an fp16 range fix -- see common.wgsl); divide it back out so brightness
     // means what it always did.
-    let canv = textureSampleLevel(canvas_texture, canvas_sampler, canvas_uv, 0.0)
+    //
+    // fluoddity-scr: framing (see camBrush.wgsl). The pixel shows the world
+    // point `flags.xy` back from where it sits, wrapped round.
+    var source_uv = canvas_uv;
+    if (any(u.flags.xy != vec2f(0.0))) {
+        source_uv = fract(canvas_uv
+            - u.flags.xy / (2.0 * world_half_extent_from_res(u.canvas_res.xy)));
+    }
+    let canv = textureSampleLevel(canvas_texture, canvas_sampler, source_uv, 0.0)
                / CANVAS_VALUE_SCALE;
 
     // LINEAR HDR OUT. The tone curve, brightness and bloom all belong to the

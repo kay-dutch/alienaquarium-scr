@@ -15,7 +15,7 @@ mod tests {
     /// pipeline constants the simulation sets.
     #[test]
     fn every_shader_translates() {
-        assert_eq!(super::ALL.len(), 10, "an entry shader went missing");
+        assert_eq!(super::ALL.len(), 11, "an entry shader went missing");
         for (name, source) in super::ALL {
             let module = naga::front::wgsl::parse_str(source)
                 .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));

@@ -47,6 +47,19 @@ pub enum PaletteArg {
     Animal,
 }
 
+/// Where the framing puts the bodies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum FramingArg {
+    /// On the thirds, preferring the rising diagonal (bright).
+    Rising,
+    /// On the thirds, preferring the falling diagonal (sombre).
+    Falling,
+    /// On any of the thirds.
+    Thirds,
+    /// Not moved.
+    Off,
+}
+
 /// How the program was asked to run.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
@@ -237,6 +250,11 @@ pub struct Cli {
     /// The colours particles are drawn in (key c: another palette).
     #[arg(long, value_enum, default_value = "rainbow")]
     pub palette: PaletteArg,
+
+    /// Shift wrapping worlds, slowly, to put the biggest bodies on the
+    /// screens' thirds.
+    #[arg(long, value_enum, default_value = "rising")]
+    pub framing: FramingArg,
 
     /// The random palette's seed (otherwise from the clock; per world in the
     /// showcase).
