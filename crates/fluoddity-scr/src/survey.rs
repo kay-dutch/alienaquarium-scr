@@ -46,6 +46,9 @@ pub struct Options<'a> {
     pub at: Vec<f64>,
     /// How frames are finished.
     pub look: fluoddity_core::display::Look,
+    /// Save the frame of the last moment only (searches: thousands of
+    /// candidates).
+    pub last_frame_only: bool,
 }
 
 /// The positions' density and segmentation at one sample.
@@ -99,7 +102,8 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
 
     let mut csv = String::from(
         "category,preset,seconds,fill,blowout,motion,structure,verdict,frame_score,\
-         bodies,bound,largest,persistence,speed,compactness,creature_score\n",
+         bodies,bound,largest,persistence,speed,compactness,creature_score,\
+         colour,detail,big,nuclei,taste,taste_score\n",
     );
     let started = Instant::now();
     for preset in presets {
@@ -142,15 +146,24 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
             let dt = (frame_no - track_from) as f32 / options.fps as f32;
             let bs = metrics::body_stats(&a.segments, &tracks, dt, desk.entities, cells, size);
             let name = format!("{}-{}s.png", preset.name, seconds);
-            image::save_buffer(
-                dir.join(&name),
+            let last = options.at.last() == Some(&seconds);
+            if last || !options.last_frame_only {
+                image::save_buffer(
+                    dir.join(&name),
+                    &rgba,
+                    options.pixels[0],
+                    options.pixels[1],
+                    image::ExtendedColorType::Rgba8,
+                )
+                .with_context(|| format!("writing {name}"))?;
+            }
+            let colour = metrics::colourfulness(&rgba);
+            let detail = metrics::detail(
                 &rgba,
-                options.pixels[0],
-                options.pixels[1],
-                image::ExtendedColorType::Rgba8,
-            )
-            .with_context(|| format!("writing {name}"))?;
-            row(&mut csv, preset, seconds, &fs, &bs);
+                options.pixels[0] as usize,
+                options.pixels[1] as usize,
+            );
+            row(&mut csv, preset, seconds, &fs, &bs, colour, detail);
             tracing::info!(
                 preset = preset.name,
                 seconds,
@@ -202,10 +215,19 @@ fn advance(
 }
 
 /// One CSV row.
-fn row(csv: &mut String, preset: &Preset, seconds: f64, f: &FrameStats, b: &BodyStats) {
+fn row(
+    csv: &mut String,
+    preset: &Preset,
+    seconds: f64,
+    f: &FrameStats,
+    b: &BodyStats,
+    colour: f32,
+    detail: f32,
+) {
     let _ = writeln!(
         csv,
-        "{},{},{},{:.4},{:.4},{:.5},{:.4},{:?},{:.4},{},{:.4},{:.4},{:.4},{:.3},{:.4},{:.4}",
+        "{},{},{},{:.4},{:.4},{:.5},{:.4},{:?},{:.4},{},{:.4},{:.4},{:.4},{:.3},{:.4},{:.4},\
+         {:.1},{:.3},{},{:.2},{:.4},{:.4}",
         preset.category,
         preset.name,
         seconds,
@@ -221,7 +243,13 @@ fn row(csv: &mut String, preset: &Preset, seconds: f64, f: &FrameStats, b: &Body
         b.persistence,
         b.speed,
         b.compactness,
-        b.score
+        b.score,
+        colour,
+        detail,
+        b.big,
+        b.nuclei,
+        b.taste,
+        metrics::taste_score(f, b, colour, detail)
     );
 }
 

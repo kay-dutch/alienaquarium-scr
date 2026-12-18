@@ -564,6 +564,7 @@ dependencies = [
  "libc",
  "objc2-app-kit 0.3.2",
  "raw-window-handle",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
  "wgpu",

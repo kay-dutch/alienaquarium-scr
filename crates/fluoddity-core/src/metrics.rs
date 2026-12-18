@@ -242,6 +242,12 @@ pub struct Body {
     pub centroid: [f32; 2],
     /// Radius of gyration, in cells.
     pub radius: f32,
+    /// Dense knots inside it: connected regions where its 3×3-smoothed
+    /// density reaches twice its smoothed mean (nuclei, organelles).
+    pub nuclei: u32,
+    /// Spread of density inside it: standard deviation over mean (0 for a
+    /// uniform blob).
+    pub variation: f32,
 }
 
 /// The regions of `d` and the region of each cell (`u32::MAX` for none).
@@ -262,6 +268,28 @@ pub fn segment(d: &Density, enter: u32, stay: u32, min_mass: u32, wrap: bool) ->
     let mut bodies = Vec::new();
     let mut stack = Vec::new();
     let mut members = Vec::new();
+    // Density summed over each cell's 3×3 neighbourhood: peaks of this are
+    // knots of particles, not the noise of single cells.
+    let smooth: Vec<u32> = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as isize, (i / w) as isize);
+            let mut sum = 0;
+            for dy in -1..=1isize {
+                for dx in -1..=1isize {
+                    let (nx, ny) = (x + dx, y + dy);
+                    let (nx, ny) = if wrap {
+                        (nx.rem_euclid(w as isize), ny.rem_euclid(h as isize))
+                    } else if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                        continue;
+                    } else {
+                        (nx, ny)
+                    };
+                    sum += d.count[ny as usize * w + nx as usize];
+                }
+            }
+            sum
+        })
+        .collect();
     let neighbours = |i: usize| {
         let (x, y) = ((i % w) as isize, (i / w) as isize);
         [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
@@ -340,6 +368,33 @@ pub fn segment(d: &Density, enter: u32, stay: u32, min_mass: u32, wrap: bool) ->
             r2 += f64::from(d.count[i]) * f64::from(dx * dx + dy * dy);
         }
         let area = members.len() as u32;
+        let mean = mass as f32 / area as f32;
+        let var = members
+            .iter()
+            .map(|&i| (d.count[i] as f32 - mean).powi(2))
+            .sum::<f32>()
+            / area as f32;
+        let smooth_mean = members.iter().map(|&i| smooth[i] as f32).sum::<f32>() / area as f32;
+        // Nuclei: connected regions of the body where the smoothed density
+        // reaches twice its mean (one region per knot, however bumpy its
+        // top: counting peaks counts the noise on a plateau).
+        let high = |i: usize| smooth[i] as f32 >= 2.0 * smooth_mean;
+        let mut seen = std::collections::HashSet::new();
+        let mut nuclei = 0u32;
+        for &start in &members {
+            if !high(start) || !seen.insert(start) {
+                continue;
+            }
+            nuclei += 1;
+            let mut todo = vec![start];
+            while let Some(i) = todo.pop() {
+                for n in neighbours(i) {
+                    if label[n] == id && high(n) && seen.insert(n) {
+                        todo.push(n);
+                    }
+                }
+            }
+        }
         bodies.push(Body {
             mass,
             area,
@@ -348,6 +403,8 @@ pub fn segment(d: &Density, enter: u32, stay: u32, min_mass: u32, wrap: bool) ->
                 / (perimeter.max(1) as f32).powi(2),
             centroid,
             radius: (r2 / f64::from(mass)).sqrt() as f32,
+            nuclei,
+            variation: var.sqrt() / mean.max(1e-6),
         });
         // Relabel compactly is not needed: ids follow `bodies`.
     }
@@ -454,6 +511,41 @@ pub struct BodyStats {
     /// persistent and moving, per 1 000 cells; 0 for a monolith (one body
     /// with over half the particles) or a soup (under a tenth bound).
     pub score: f32,
+    /// Bodies of at least [`Taste::big`] of the particles.
+    pub big: u32,
+    /// Mean nuclei of the bodies the taste score counts.
+    pub nuclei: f32,
+    /// The taste score, 0 to 1: the largest few bodies, by size, inner
+    /// detail and persistence (see [`Taste`]).
+    pub taste: f32,
+}
+
+/// The owner's taste, as numbers: "the big ones with rich detail", not
+/// small ones in rows. The few largest bodies count, each by its size (up
+/// to [`Taste::full`] of the particles), its inner detail (nuclei and
+/// density variation) and how much it holds together; a single big
+/// organism is welcome.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Taste {
+    /// Smallest body counted, as a share of the particles.
+    pub big: f32,
+    /// Body size counted as fully big, as a share of the particles.
+    pub full: f32,
+    /// Bodies counted (the largest).
+    pub top: usize,
+    /// Nuclei counted as fully detailed.
+    pub nuclei: f32,
+}
+
+impl Default for Taste {
+    fn default() -> Taste {
+        Taste {
+            big: 0.005,
+            full: 0.04,
+            top: 6,
+            nuclei: 4.0,
+        }
+    }
 }
 
 /// Body counts in `[min, max]` particles count as creatures.
@@ -497,6 +589,30 @@ pub fn body_stats(
             * t.persistence;
     }
     let mean = |x: f32| if m > 0.0 { x / m } else { 0.0 };
+    // The taste score over the largest bodies.
+    let taste_of = Taste::default();
+    let mut order: Vec<usize> = (0..a.bodies.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(a.bodies[i].mass));
+    let big_min = (taste_of.big * total_f) as u32;
+    let big = a.bodies.iter().filter(|b| b.mass >= big_min).count() as u32;
+    let (mut taste, mut nuclei, mut counted) = (0f32, 0f32, 0usize);
+    for &i in order.iter().take(taste_of.top) {
+        let body = &a.bodies[i];
+        if body.mass < big_min {
+            break;
+        }
+        let persistence = tracks.get(i).map_or(0.0, |t| t.persistence);
+        let size = (body.mass as f32 / (taste_of.full * total_f))
+            .min(1.0)
+            .sqrt();
+        // Knots inside count; a plain body still counts half. (Density
+        // variation alone also rewards a smooth blob with a dense core:
+        // detail as the eye sees it is measured on the frame, `detail`.)
+        let detail = 0.5 + 0.5 * (body.nuclei as f32 / taste_of.nuclei).min(1.0);
+        taste += size * detail * (0.4 + 0.6 * persistence);
+        nuclei += body.nuclei as f32;
+        counted += 1;
+    }
     let monolith = largest as f32 / total_f > 0.5;
     let soup = (bound as f32 / total_f) < 0.1;
     BodyStats {
@@ -511,7 +627,110 @@ pub fn body_stats(
         } else {
             score * 1000.0 / cells.max(1) as f32
         },
+        big,
+        nuclei: if counted > 0 {
+            nuclei / counted as f32
+        } else {
+            0.0
+        },
+        // Out of the best possible (all `top` bodies full and detailed);
+        // a near-empty world (under a twentieth bound) scores nothing.
+        taste: if (bound as f32 / total_f) < 0.05 {
+            0.0
+        } else {
+            taste / taste_of.top as f32
+        },
     }
+}
+
+/// Colourfulness of an RGBA8 image over its lit pixels (Hasler and
+/// Süsstrunk's measure on the stored values: about 0 for grey, 50 for
+/// clearly coloured, over 100 for vivid).
+pub fn colourfulness(rgba: &[u8]) -> f32 {
+    let (mut n, mut srg, mut syb, mut srg2, mut syb2) = (0f64, 0f64, 0f64, 0f64, 0f64);
+    for p in rgba.as_chunks::<4>().0 {
+        let (r, g, b) = (f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+        if 0.2126 * r + 0.7152 * g + 0.0722 * b < f64::from(LIT) * 255.0 {
+            continue;
+        }
+        let rg = r - g;
+        let yb = 0.5 * (r + g) - b;
+        n += 1.0;
+        srg += rg;
+        syb += yb;
+        srg2 += rg * rg;
+        syb2 += yb * yb;
+    }
+    if n < 1.0 {
+        return 0.0;
+    }
+    let (mrg, myb) = (srg / n, syb / n);
+    let sd = ((srg2 / n - mrg * mrg).max(0.0) + (syb2 / n - myb * myb).max(0.0)).sqrt();
+    let mean = (mrg * mrg + myb * myb).sqrt();
+    (sd + 0.3 * mean) as f32
+}
+
+/// Fine detail in an RGBA8 image of `width`×`height`: the mean
+/// luminance gradient over the lit pixels, divided by their mean
+/// luminance. Smooth glowing blobs score low, textured or finely
+/// structured bodies high, whatever their brightness.
+pub fn detail(rgba: &[u8], width: usize, height: usize) -> f32 {
+    let luma = |x: usize, y: usize| {
+        let p = &rgba[(y * width + x) * 4..];
+        (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
+    };
+    let (mut grad, mut lit, mut n) = (0f64, 0f64, 0u64);
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            let l = luma(x, y);
+            if l < LIT {
+                continue;
+            }
+            let gx = luma(x + 1, y) - luma(x - 1, y);
+            let gy = luma(x, y + 1) - luma(x, y - 1);
+            grad += f64::from((gx * gx + gy * gy).sqrt() * 0.5);
+            lit += f64::from(l);
+            n += 1;
+        }
+    }
+    if n == 0 || lit <= 0.0 {
+        return 0.0;
+    }
+    (grad / lit) as f32
+}
+
+/// A trapezoid: 0 below `a`, rising to 1 at `b`, 1 to `c`, falling to 0
+/// at `d`.
+fn band(x: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
+    if x <= a || x >= d {
+        0.0
+    } else if x < b {
+        (x - a) / (b - a)
+    } else if x <= c {
+        1.0
+    } else {
+        (d - x) / (d - c)
+    }
+}
+
+/// One number for ranking a run by the owner's taste: the bodies' taste
+/// score (big, persistent, with knots inside), held back by a bad frame
+/// verdict (dead, blown out or boiling give 0; frozen halves it), by
+/// greyness (full at colourfulness 60), by detail outside the band of
+/// structure (smooth blobs below 0.2, noise and mush above 0.45: values
+/// read off the shipped presets) and by fill outside the band of bodies on
+/// dark (mush covers the screen).
+pub fn taste_score(frame: &FrameStats, bodies: &BodyStats, colour: f32, detail: f32) -> f32 {
+    let gate = match frame.verdict {
+        Verdict::Dead | Verdict::BlownOut | Verdict::Boiling => 0.0,
+        Verdict::Frozen => 0.5,
+        Verdict::Sparse | Verdict::Alive => 1.0,
+    };
+    bodies.taste
+        * gate
+        * (0.5 + 0.5 * (colour / 60.0).min(1.0))
+        * band(detail, 0.05, 0.2, 0.45, 0.65)
+        * band(frame.fill, 0.01, 0.06, 0.5, 0.75)
 }
 
 #[cfg(test)]
@@ -559,6 +778,151 @@ mod tests {
         // A thin lit speck.
         let speck = probe(64, 64, |x, y| if x < 8 && y < 8 { 0.5 } else { 0.0 });
         assert_eq!(frame_stats(&speck, Some(&black)).verdict, Verdict::Sparse);
+    }
+
+    /// One body of `n` particles at `centre` (world units), uniform or in
+    /// `clumps` dense knots.
+    fn body(n: usize, centre: [f32; 2], radius: f32, clumps: usize) -> Vec<[f32; 2]> {
+        (0..n)
+            .map(|i| {
+                let t = i as f32 * 2.399_963;
+                if clumps == 0 {
+                    let r = radius * ((i as f32 + 0.5) / n as f32).sqrt();
+                    [centre[0] + r * t.cos(), centre[1] + r * t.sin()]
+                } else {
+                    // Knots on a ring, each a small dense disc.
+                    let k = (i % clumps) as f32 * std::f32::consts::TAU / clumps as f32;
+                    let r = 0.15 * radius * ((i / clumps) as f32 / (n / clumps) as f32).sqrt();
+                    [
+                        centre[0] + 0.6 * radius * k.cos() + r * t.cos(),
+                        centre[1] + 0.6 * radius * k.sin() + r * t.sin(),
+                    ]
+                }
+            })
+            .collect()
+    }
+
+    fn taste_of(positions: &[[f32; 2]]) -> BodyStats {
+        let d = density(positions, [1.0, 1.0], 128, 128);
+        let mean = positions.len() as f32 / (128.0 * 128.0);
+        let s = segment(
+            &d,
+            (3.0 * mean).ceil() as u32,
+            (2.0 * mean).ceil() as u32,
+            20,
+            true,
+        );
+        let tracks = track(&s, &d.cell_of, &s, &d.cell_of, [128, 128], true);
+        body_stats(
+            &s,
+            &tracks,
+            0.5,
+            positions.len() as u32,
+            128 * 128,
+            CreatureSize {
+                min: 20,
+                max: 1_000_000,
+                moving: 2.0,
+            },
+        )
+    }
+
+    /// A big body with inner detail beats both a plain blob of the same
+    /// mass and a swarm of small ones: the owner's taste.
+    #[test]
+    fn taste_prefers_big_detailed_bodies() {
+        // A background so bodies are a fraction of all particles.
+        // An even, unstructured haze (a hash, not a low-discrepancy
+        // sequence, whose points line up into dense streaks).
+        let hash = |mut x: u32| {
+            x ^= x >> 16;
+            x = x.wrapping_mul(0x7feb_352d);
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x846c_a68b);
+            x ^= x >> 16;
+            x as f32 / u32::MAX as f32
+        };
+        let haze: Vec<[f32; 2]> = (0..8_000u32)
+            .map(|i| [hash(2 * i) * 2.0 - 1.0, hash(2 * i + 1) * 2.0 - 1.0])
+            .collect();
+        let with = |bodies: Vec<Vec<[f32; 2]>>| {
+            let mut p = haze.clone();
+            for b in bodies {
+                p.extend(b);
+            }
+            p
+        };
+        // A disc with six dense knots inside it, and a plain disc of the
+        // same mass.
+        let detailed = taste_of(&with(vec![
+            body(6000, [0.0, 0.0], 0.4, 0),
+            body(2400, [0.0, 0.0], 0.4, 6),
+        ]));
+        let plain = taste_of(&with(vec![body(8400, [0.0, 0.0], 0.4, 0)]));
+        let swarm = taste_of(&with(
+            (0..30)
+                .map(|i| {
+                    let (x, y) = ((i % 6) as f32, (i / 6) as f32);
+                    // Each under half a percent of all the particles, as a
+                    // small creature is in a real world.
+                    body(25, [-0.75 + 0.3 * x, -0.6 + 0.3 * y], 0.02, 0)
+                })
+                .collect(),
+        ));
+        assert!((5.0..=12.0).contains(&detailed.nuclei), "{detailed:?}");
+        assert!(plain.nuclei <= 2.0, "{plain:?}");
+        assert!(
+            detailed.taste > 1.5 * plain.taste,
+            "{detailed:?} vs {plain:?}"
+        );
+        assert!(
+            detailed.taste > 2.0 * swarm.taste,
+            "{detailed:?} vs {swarm:?}"
+        );
+        assert_eq!(swarm.big, 0, "{swarm:?}");
+    }
+
+    #[test]
+    fn detail_tells_blobs_from_structure() {
+        let (w, h) = (128usize, 128usize);
+        let image = |f: &dyn Fn(f32, f32) -> f32| -> Vec<u8> {
+            (0..h)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .flat_map(|(x, y)| {
+                    let v = (f(x as f32 - 64.0, y as f32 - 64.0).clamp(0.0, 1.0) * 255.0) as u8;
+                    [v, v, v, 255]
+                })
+                .collect()
+        };
+        // A smooth glowing blob, and the same blob with fine rings in it.
+        let blob = image(&|x, y| (-(x * x + y * y) / 800.0).exp());
+        let rings = image(&|x, y| {
+            let r = (x * x + y * y).sqrt();
+            (-(r * r) / 800.0).exp() * (0.6 + 0.4 * (r * 1.2).cos())
+        });
+        let (b, r) = (detail(&blob, w, h), detail(&rings, w, h));
+        assert!(r > 2.0 * b, "{b} {r}");
+        assert_eq!(detail(&vec![0; w * h * 4], w, h), 0.0);
+        assert_eq!(band(0.3, 0.05, 0.2, 0.45, 0.65), 1.0);
+        assert_eq!(band(0.7, 0.05, 0.2, 0.45, 0.65), 0.0);
+    }
+
+    #[test]
+    fn colourfulness_tells_grey_from_colour() {
+        let grey: Vec<u8> = (0..100).flat_map(|_| [128, 128, 128, 255]).collect();
+        let colour: Vec<u8> = (0..100)
+            .flat_map(|i| {
+                if i % 2 == 0 {
+                    [255, 40, 40, 255]
+                } else {
+                    [40, 80, 255, 255]
+                }
+            })
+            .collect();
+        let black = vec![0u8; 400];
+        assert!(colourfulness(&grey) < 1.0);
+        assert!(colourfulness(&colour) > 100.0);
+        assert_eq!(colourfulness(&black), 0.0);
     }
 
     #[test]

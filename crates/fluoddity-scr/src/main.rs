@@ -88,6 +88,106 @@ fn load_average() -> Option<f64> {
     }
 }
 
+/// The survey's options from the command line.
+fn survey_options<'a>(cli: &Cli, desk: &'a Desk, last_frame_only: bool) -> survey::Options<'a> {
+    let scale = cli.scale.clamp(0.25, 8.0);
+    let r = desk.screens[0];
+    let pixels = [
+        (r.w * scale).round().max(1.0) as u32,
+        (r.h * scale).round().max(1.0) as u32,
+    ];
+    let mut at = cli.at.clone();
+    at.sort_by(f64::total_cmp);
+    survey::Options {
+        desk,
+        pixels,
+        steps: cli.steps,
+        layout: cli.layout.into(),
+        fps: cli.fps,
+        at,
+        look: cli.look(),
+        last_frame_only,
+    }
+}
+
+/// The parents a search starts from when `--from` is not given: the
+/// owner's taste so far (big organisms with rich detail; the A+ tier).
+const FAVOURITES: &[&str] = &[
+    "Orchids",
+    "Stars",
+    "Stars3",
+    "NegativeSpace",
+    "Cellularity",
+    "Tension",
+    "Ecosystem3",
+    "PetriSpines2",
+    "Flowers2",
+    "Nodules3",
+    "Krill",
+    "Rhombus",
+];
+
+/// `--search`: write `--candidates` new presets into DIR/presets and
+/// survey them into DIR, keeping the last moment's frame of each.
+fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
+    use fluoddity_core::search::{Kind, Rng, candidate};
+    let names: Vec<String> = match &cli.from {
+        Some(names) => names.clone(),
+        None => FAVOURITES.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let parents: Vec<&Preset> = names
+        .iter()
+        .map(|n| {
+            presets
+                .iter()
+                .find(|p| p.name.eq_ignore_ascii_case(n))
+                .with_context(|| format!("no preset {n:?} (see --list)"))
+        })
+        .collect::<Result<_>>()?;
+    let mut rng = Rng::new(cli.seed);
+    let out = dir.join("presets");
+    std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
+    let candidates: Vec<Preset> = (0..cli.candidates)
+        .map(|i| {
+            let parent = parents[rng.below(parents.len())];
+            let kind = if rng.unit() < cli.fresh {
+                Kind::Fresh
+            } else {
+                Kind::Mutant
+            };
+            let saved = candidate(parent, kind, &mut rng);
+            let name = format!(
+                "s{}-{:04}-{}-{}",
+                cli.seed,
+                i,
+                if kind == Kind::Fresh {
+                    "fresh"
+                } else {
+                    "mutant"
+                },
+                parent.name
+            );
+            let json = serde_json::to_string_pretty(&fluoddity_core::preset::to_document(&saved))?;
+            std::fs::write(out.join(format!("{name}.json")), json)
+                .with_context(|| format!("writing {name}.json"))?;
+            Ok(Preset {
+                category: "Found".to_owned(),
+                name,
+                saved,
+            })
+        })
+        .collect::<Result<_>>()?;
+    tracing::info!(
+        candidates = candidates.len(),
+        parents = parents.len(),
+        seed = cli.seed,
+        "search"
+    );
+    let chosen: Vec<&Preset> = candidates.iter().collect();
+    let desk = desk(cli);
+    survey::run(&chosen, &survey_options(cli, &desk, true), dir)
+}
+
 /// Wait for the GPU to finish what it was given.
 fn wait(gpu: &Gpu) -> Result<()> {
     gpu.device
@@ -310,10 +410,15 @@ fn main() -> Result<()> {
             (cli.mode(), cli)
         }
     };
-    let presets = fluoddity_core::preset::shipped();
+    let mut presets = fluoddity_core::preset::shipped();
+    if let Some(dir) = &cli.preset_dir {
+        let found = fluoddity_core::preset::read_dir(dir)?;
+        tracing::info!(dir = %dir.display(), presets = found.len(), "read presets");
+        presets.extend(found);
+    }
     if cli.list {
         for p in &presets {
-            tracing::info!(category = p.category, name = p.name, notes = %p.saved.notes, "preset");
+            tracing::info!(category = %p.category, name = %p.name, notes = %p.saved.notes, "preset");
         }
         return Ok(());
     }
@@ -344,28 +449,9 @@ fn main() -> Result<()> {
                 None => presets.iter().collect(),
             };
             let desk = desk(&cli);
-            let scale = cli.scale.clamp(0.25, 8.0);
-            let r = desk.screens[0];
-            let pixels = [
-                (r.w * scale).round().max(1.0) as u32,
-                (r.h * scale).round().max(1.0) as u32,
-            ];
-            let mut at = cli.at.clone();
-            at.sort_by(f64::total_cmp);
-            survey::run(
-                &chosen,
-                &survey::Options {
-                    desk: &desk,
-                    pixels,
-                    steps: cli.steps,
-                    layout: cli.layout.into(),
-                    fps: cli.fps,
-                    at,
-                    look: cli.look(),
-                },
-                &dir,
-            )
+            survey::run(&chosen, &survey_options(&cli, &desk, false), &dir)
         }
+        Mode::Search { dir } => search(&cli, &presets, &dir),
         mode => {
             // `--only`: the keys step through just these, in this order,
             // from the first (or `--preset` when it is one of them).

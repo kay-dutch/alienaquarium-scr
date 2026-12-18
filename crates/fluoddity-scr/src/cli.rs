@@ -58,6 +58,11 @@ pub enum Mode {
         /// Output folder (frames and `survey.csv`).
         dir: PathBuf,
     },
+    /// Generate new presets and survey them.
+    Search {
+        /// Output folder (`presets/`, frames and `survey.csv`).
+        dir: PathBuf,
+    },
     /// Windows screensaver preview inside the control panel's window.
     Preview(isize),
     /// The settings (a dialog on Windows later; for now, nothing).
@@ -104,7 +109,34 @@ pub struct Cli {
     #[arg(long, value_name = "DIR")]
     pub survey: Option<PathBuf>,
 
-    /// With --survey: the moments, in seconds of displayed frames.
+    /// Generate `--candidates` new presets (fresh rules and mutants of
+    /// `--from`), write them to DIR/presets/ and survey them into DIR.
+    #[arg(long, value_name = "DIR")]
+    pub search: Option<PathBuf>,
+
+    /// With --search: how many candidates.
+    #[arg(long, default_value_t = 100, value_name = "N")]
+    pub candidates: u32,
+
+    /// With --search: the random seed (a search is reproducible from it).
+    #[arg(long, default_value_t = 1)]
+    pub seed: u64,
+
+    /// With --search: the parents (names); by default the owner's
+    /// favourites so far.
+    #[arg(long, value_delimiter = ',', value_name = "NAME,...")]
+    pub from: Option<Vec<String>>,
+
+    /// With --search: the share of fresh rules (the rest are mutants).
+    #[arg(long, default_value_t = 0.5, value_name = "0-1")]
+    pub fresh: f64,
+
+    /// Also read the presets in DIR (*.json, as written by --search).
+    #[arg(long, value_name = "DIR")]
+    pub preset_dir: Option<PathBuf>,
+
+    /// With --survey and --search: the moments, in seconds of displayed
+    /// frames.
     #[arg(
         long,
         value_delimiter = ',',
@@ -263,6 +295,9 @@ impl Cli {
         }
         if let Some(dir) = &self.survey {
             return Mode::Survey { dir: dir.clone() };
+        }
+        if let Some(dir) = &self.search {
+            return Mode::Search { dir: dir.clone() };
         }
         if let Some(path) = &self.dump {
             return Mode::Dump { path: path.clone() };

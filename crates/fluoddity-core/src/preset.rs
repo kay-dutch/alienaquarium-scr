@@ -35,13 +35,13 @@ pub struct SavedConfig {
     pub notes: String,
 }
 
-/// A shipped preset.
+/// A preset: shipped, or read from a file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
-    /// Its menu: "Core" or "Archive".
-    pub category: &'static str,
+    /// Its menu: "Core" or "Archive" when shipped, "Found" from a file.
+    pub category: String,
     /// Its name (the file's stem).
-    pub name: &'static str,
+    pub name: String,
     /// Its contents.
     pub saved: SavedConfig,
 }
@@ -54,11 +54,94 @@ pub fn shipped() -> Vec<Preset> {
     PRESET_FILES
         .iter()
         .map(|&(category, name, json)| Preset {
-            category,
-            name,
+            category: category.to_owned(),
+            name: name.to_owned(),
             saved: parse(json, name).unwrap_or_else(|e| panic!("{e}")),
         })
         .collect()
+}
+
+/// Every `.json` preset file in `dir`, by name, in category "Found".
+pub fn read_dir(dir: &std::path::Path) -> Result<Vec<Preset>, PresetError> {
+    let err = |e: std::io::Error| PresetError::Format(format!("{}: {e}", dir.display()));
+    let mut presets = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(err)? {
+        let path = entry.map_err(err)?.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let json = std::fs::read_to_string(&path).map_err(err)?;
+        presets.push(Preset {
+            category: "Found".to_owned(),
+            saved: parse(&json, &name)?,
+            name,
+        });
+    }
+    presets.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(presets)
+}
+
+/// `saved` as a v9 document (`toDocument`).
+pub fn to_document(saved: &SavedConfig) -> Value {
+    let config = |c: &SimulationConfig| {
+        serde_json::json!({
+            "rule": c.rule,
+            "sensor": {
+                "gain": c.sensor_gain,
+                "angle": c.sensor_angle,
+                "distance": c.sensor_distance,
+                "mutation_scale": c.mutation_scale,
+            },
+            "force": {
+                "global_mult": c.global_force_mult,
+                "drag": c.drag,
+                "strafe": c.strafe_power,
+                "axial": c.axial_force,
+            },
+            "misc": {
+                "lateral": c.lateral_force,
+                "hazard_rate": c.hazard_rate,
+                "cohorts": c.cohorts,
+                "mutation_seed": c.mutation_seed,
+            },
+            "force2": {
+                "gravity_force": c.gravity_force,
+                "gravity_strafe": c.gravity_strafe,
+                "initial_conditions": c.initial_conditions as i32,
+                "cohort_fences": c.cohort_fences,
+            },
+            "misc2": {
+                "color_sensitivity": c.color_sensitivity,
+                "color_by_cohort": c.color_by_cohort,
+                "sensor_angle_jitter": c.sensor_angle_jitter,
+                "sensor_distance_jitter": c.sensor_distance_jitter,
+            },
+            "misc3": {
+                "radial_gravity": c.radial_gravity,
+                "gravity_trails": c.gravity_trails,
+                "color_offset": c.color_offset,
+                "trail_weight": c.trail_weight,
+            },
+        })
+    };
+    let mut doc = serde_json::json!({
+        "version": FORMAT_VERSION,
+        "world": {
+            "trail_persistence": saved.world.trail_persistence,
+            "trail_diffusion": saved.world.trail_diffusion,
+            "boundary_conditions": saved.world.boundary as i32,
+        },
+        "configs": saved.configs.iter().map(config).collect::<Vec<_>>(),
+    });
+    if !saved.notes.is_empty() {
+        doc["notes"] = Value::String(saved.notes.clone());
+    }
+    doc
 }
 
 /// The shipped preset called `name` (case-insensitive).
@@ -67,8 +150,8 @@ pub fn find(name: &str) -> Option<Preset> {
         .iter()
         .find(|(_, n, _)| n.eq_ignore_ascii_case(name))
         .map(|&(category, name, json)| Preset {
-            category,
-            name,
+            category: category.to_owned(),
+            name: name.to_owned(),
             saved: parse(json, name).unwrap_or_else(|e| panic!("{e}")),
         })
 }
@@ -303,6 +386,15 @@ mod tests {
         assert_eq!(c.gravity_trails, 0.0);
         assert_eq!(c.color_offset, 0.0);
         assert_eq!(c.trail_weight, 1.0);
+    }
+
+    /// Writing then reading gives back every shipped preset exactly.
+    #[test]
+    fn documents_round_trip() {
+        for p in shipped() {
+            let json = serde_json::to_string(&to_document(&p.saved)).unwrap();
+            assert_eq!(parse(&json, &p.name).unwrap(), p.saved, "{}", p.name);
+        }
     }
 
     #[test]

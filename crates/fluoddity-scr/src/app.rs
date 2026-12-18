@@ -300,9 +300,11 @@ impl App {
                     .with_visible(false),
                 Place::Alone,
             )],
-            Mode::Dump { .. } | Mode::Bench(_) | Mode::Survey { .. } | Mode::Configure { .. } => {
-                Vec::new()
-            }
+            Mode::Dump { .. }
+            | Mode::Bench(_)
+            | Mode::Survey { .. }
+            | Mode::Search { .. }
+            | Mode::Configure { .. } => Vec::new(),
         }
     }
 
