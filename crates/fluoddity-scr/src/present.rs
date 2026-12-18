@@ -1,6 +1,6 @@
 // Portions copyright (c) 2026 kay-dutch, from NoSignal, MIT.
 //! Platform odds and ends: macOS simple fullscreen, the Windows preview
-//! embedding and the settings dialog.
+//! embedding and the saved arguments.
 
 use winit::window::Window;
 
@@ -140,7 +140,7 @@ pub fn global_mouse_position() -> Option<(f64, f64)> {
 }
 
 /// Extra arguments saved for the installed Windows screensaver, in the
-/// registry value `HKCU\Software\Fluoddity\Args` (a string, split on
+/// registry value `HKCU\Software\AlienAquarium\Args` (a string, split on
 /// whitespace).  Empty elsewhere.
 pub fn saved_args() -> Vec<String> {
     #[cfg(windows)]
@@ -149,7 +149,7 @@ pub fn saved_args() -> Vec<String> {
         use windows_sys::Win32::System::Registry::{
             HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW,
         };
-        let key: Vec<u16> = "Software\\Fluoddity"
+        let key: Vec<u16> = "Software\\AlienAquarium"
             .encode_utf16()
             .chain(std::iter::once(0))
             .collect();

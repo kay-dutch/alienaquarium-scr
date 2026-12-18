@@ -37,3 +37,14 @@ crates/fluoddity-core/fonts/Cinzel.ttf is Cinzel, by Natanael Gama and
 the Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel),
 Copyright 2020 The Cinzel Project Authors, licensed under the SIL Open
 Font License, Version 1.1: crates/fluoddity-core/fonts/Cinzel-OFL.txt.
+
+----------------------------------------------------------------------------
+
+The screensaver shell (windows and input, idle priority, display power
+and occlusion, the Windows .scr conventions and settings dialog, the macOS
+.saver bundle, the build scripts, the installer and the release workflow)
+is adapted from the author's own screensavers matrixdreams-scr, NoSignal
+and drivey-scr (only drivey-scr's shell, none of its Drivey.js-derived
+code), Copyright (c) 2026 kay-dutch, under the MIT License, the same
+licence and copyright as this project (LICENSE). The files concerned say
+so in their headers.

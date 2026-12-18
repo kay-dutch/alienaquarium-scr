@@ -91,7 +91,8 @@ pub enum Mode {
     },
     /// Windows screensaver preview inside the control panel's window.
     Preview(isize),
-    /// The settings (a dialog on Windows later; for now, nothing).
+    /// The settings: a dialog on Windows; elsewhere the file's path and
+    /// contents in the log.
     Configure {
         /// The window handle from `/c:hwnd`.
         parent: Option<isize>,
@@ -190,7 +191,8 @@ pub struct Cli {
     #[arg(long, value_delimiter = ',', value_name = "NAME,...")]
     pub only: Option<Vec<String>>,
 
-    /// The settings.
+    /// The settings: a dialog on Windows; elsewhere log the settings
+    /// file's path and contents.
     #[arg(short = 'c', long)]
     pub configure: bool,
 

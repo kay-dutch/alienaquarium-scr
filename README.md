@@ -1,0 +1,111 @@
+# Alien Aquarium
+
+A screen saver for macOS and Windows full of creatures that are not quite
+like anything on Earth: jellies, comets, flowers that crawl, colonies that
+split and merge. None of them is drawn. Each is a crowd of particles that
+follow a few simple rules about the trails the others leave, and the
+shapes grow out of that, differently every time.
+
+Alien Aquarium is built on [Fluoddity](https://github.com/aphid91/Fluoddity)
+by aphid91 and its web port [Fluoddity-Web](https://github.com/aphid91/Fluoddity-Web)
+by Jesse Gelders, rewritten in Rust as a native screen saver on the GPU
+(wgpu: Metal on macOS, Vulkan or DirectX 12 on Windows).
+
+- **186 worlds**: Fluoddity's 131 presets and 55 more found by a search
+  over its rules, among them ecosystems where two species share one
+  world.
+- **One world across every monitor**: the screens show their own parts
+  of a single simulation that covers the whole desktop. A large single
+  organism is brought to the centre of the main screen; elsewhere the
+  bodies are framed on the screens' thirds.
+- **Animal palettes**: each world is coloured like an animal (a tiger, a
+  coral snake, a nudibranch...), or in random shades, or in Fluoddity's
+  rainbow.
+- **Subtitles**: each world's name as it begins, in Cinzel.
+- **Light on the machine**: idle process priority, 30 frames a second by
+  default, nothing drawn while the displays are off or every window is
+  covered.
+
+## Installing
+
+Download the latest release from the Releases page.
+
+**Windows:** run **AlienAquarium-Setup-*version*.exe**. It installs for
+the current user, with no administrator rights needed, and can make Alien
+Aquarium the active screen saver. The installer is not code-signed, so
+Windows warns that the publisher is unknown: choose **More info → Run
+anyway**. The zip (**AlienAquarium-*version*-win64.zip**) holds the bare
+`AlienAquarium.scr` instead: right-click it → Install.
+
+**macOS:** unzip **AlienAquarium-*version*-macos.saver.zip** and
+double-click `AlienAquarium.saver`; System Settings offers to install it,
+then pick Alien Aquarium in System Settings > Wallpaper > Screen Saver.
+The bundle is only ad-hoc signed, not notarized, so macOS may refuse it
+as from an unidentified developer; clear the quarantine flag first:
+
+```
+xattr -dr com.apple.quarantine ~/Downloads/AlienAquarium.saver
+```
+
+Each release lists SHA-256 checksums of its files in `SHA256SUMS.txt`.
+
+## Settings
+
+The Options button on macOS, Settings in Windows' Screen Saver Settings:
+
+| | |
+|---|---|
+| **Play** | **Best** (the finds, the favourites and the giants, shuffled), **Showcase** (the same as a quick tour, about ten seconds each), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
+| **Each world** | 1, 2, 3, 5 or 10 minutes (giants get twice as long). |
+| **Colours** | Animal palettes, random palettes or the rainbow. |
+| **Framing** | Where the bodies are placed: on the rising diagonal's thirds, the falling diagonal's, any third, or not moved. |
+| **Frame rate** | 15, 30 or 60 fps. |
+| **Subtitles** | The name at the start and each world's as it begins. |
+| **Screens** | Which monitors show it. |
+
+The settings live in a small text file:
+`~/Library/Application Support/AlienAquarium/settings.toml` on macOS,
+`%APPDATA%\AlienAquarium\settings.toml` on Windows. On Windows the log is
+`%APPDATA%\AlienAquarium\alien-aquarium.log`; on macOS the screen saver
+logs to `~/Library/Logs/AlienAquarium/saver.log`.
+
+## From source
+
+With [Rust](https://rustup.rs) installed (the version is pinned in
+`rust-toolchain.toml`):
+
+**macOS:** `scripts/build-mac-saver.sh install` builds
+`dist/AlienAquarium.saver` and copies it to `~/Library/Screen Savers`.
+
+**Windows:** `powershell -ExecutionPolicy Bypass -File scripts\build-windows-scr.ps1 -Install`
+builds `dist\AlienAquarium.scr` and installs it (to System32 from an
+elevated prompt, otherwise to `%LOCALAPPDATA%\AlienAquarium`).
+
+To watch it in a window:
+
+```
+cargo run --release -- --window             # one window
+cargo run --release -- --test 3             # three windows as three monitors of one desktop
+cargo run --release -- --window --preset Orchids
+cargo run --release -- --list               # every world's name
+```
+
+In a window, Space or → is the next world, ← the previous, `r` starts
+the world again, `c` another palette, `t` the trails instead of the
+particles, Esc or `q` quits. As a screen saver any input ends it.
+
+## Credits
+
+- **[Fluoddity](https://github.com/aphid91/Fluoddity)** by aphid91 and
+  **[Fluoddity-Web](https://github.com/aphid91/Fluoddity-Web)** by Jesse
+  Gelders (MIT License): the simulation and display shaders, the 131
+  presets, and the logic this project ports to Rust.
+- **[Cinzel](https://github.com/NDISCOVER/Cinzel)** by Natanael Gama and
+  the Cinzel Project Authors (SIL Open Font License 1.1): the subtitles.
+- The screen saver shell (windows, input, priorities, the Windows `.scr`
+  conventions, the settings dialog, the macOS bundle and the installer)
+  comes from the author's own Matrix Dreams and NoSignal screen savers
+  (MIT License).
+
+Alien Aquarium is MIT-licensed (see [LICENSE](LICENSE)). See
+[NOTICE](NOTICE) for the third-party notices and licence texts.

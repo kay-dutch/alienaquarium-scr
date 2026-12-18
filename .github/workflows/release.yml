@@ -1,0 +1,174 @@
+name: release
+
+# From matrixdreams-scr (portions copyright (c) 2026 kay-dutch, MIT).
+#
+# Cutting a release is: bump `version` in Cargo.toml (the workspace
+# package), commit, then
+#   git tag v0.1.0 && git push origin v0.1.0
+# Everything below is automatic. "Run workflow" by hand builds the same
+# artifacts for a look without publishing anything. This is the only
+# workflow: the checks (format, clippy, tests) run here, on both
+# platforms, before anything is built, and not on every push.
+#
+# The toolchain is the one rust-toolchain.toml pins (with its components
+# and targets), as on the development machines.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      # The tag and Cargo.toml must agree, or the installer reports a
+      # version other than the tag it was built from.
+      - id: version
+        run: |
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "${{ github.event_name }}" = push ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            if [ "$tag" != "$cargo" ]; then
+              echo "tag v$tag does not match Cargo.toml version $cargo: bump Cargo.toml or retag" >&2
+              exit 1
+            fi
+          fi
+          echo "version=$cargo" >> "$GITHUB_OUTPUT"
+          echo "Building $cargo"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustup show
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build AlienAquarium.scr
+        run: powershell -ExecutionPolicy Bypass -File scripts\build-windows-scr.ps1
+
+      # Inno Setup is not promised on the runner image.
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=${{ needs.version.outputs.version }} installer\alien-aquarium.iss
+
+      - name: Build the portable zip
+        shell: pwsh
+        run: |
+          $stage = "dist\portable"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item dist\AlienAquarium.scr, README.md, LICENSE, NOTICE $stage
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\AlienAquarium-${{ needs.version.outputs.version }}-win64.zip" -Force
+          Remove-Item -Recurse -Force $stage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            dist/AlienAquarium-Setup-*.exe
+            dist/AlienAquarium-*-win64.zip
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustup show
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Build AlienAquarium.saver (universal)
+        run: scripts/build-mac-saver.sh universal
+
+      - name: Zip the bundle
+        run: ditto -c -k --keepParent dist/AlienAquarium.saver dist/AlienAquarium-${{ needs.version.outputs.version }}-macos.saver.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/AlienAquarium-*-macos.saver.zip
+
+  publish:
+    needs: [version, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum *.exe *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/*
+
+      - name: Publish the release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            ## Install
+
+            **Windows:** download **AlienAquarium-Setup-${{ needs.version.outputs.version }}.exe**
+            and run it. It installs for the current user, no administrator
+            rights needed, and can make Alien Aquarium the active screen
+            saver. Windows warns that the publisher is unknown because the
+            installer is not code-signed: choose **More info → Run anyway**.
+            The zip holds the bare `AlienAquarium.scr` instead (right-click
+            it → Install).
+
+            **macOS:** download and unzip **AlienAquarium-${{ needs.version.outputs.version }}-macos.saver.zip**,
+            then double-click `AlienAquarium.saver`; System Settings offers
+            to install it. The bundle is not notarized, so macOS may refuse
+            it as from an unidentified developer; clear the quarantine flag
+            first:
+
+            ```
+            xattr -dr com.apple.quarantine ~/Downloads/AlienAquarium.saver
+            ```
+
+            Verify a download against `SHA256SUMS.txt` if you would rather
+            check than trust.
+
+            Alien Aquarium is built on [Fluoddity](https://github.com/aphid91/Fluoddity)
+            by aphid91 and [Fluoddity-Web](https://github.com/aphid91/Fluoddity-Web)
+            by Jesse Gelders (MIT).

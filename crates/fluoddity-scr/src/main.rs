@@ -5,6 +5,7 @@
 
 mod app;
 mod cli;
+mod configure;
 mod power;
 mod present;
 mod priority;
@@ -29,6 +30,69 @@ use fluoddity_gpu::{Display, Gpu, Offscreen, Simulation};
 use cli::{Cli, Mode, ViewArg};
 use fluoddity_core::settings::{PaletteChoice, Play, Settings};
 
+/// Log lines go to stderr and to `alien-aquarium.log` beside the settings
+/// file (`%APPDATA%\AlienAquarium` on Windows, whose build has no
+/// console). Runs append; the file starts over past 1 MB. From
+/// matrixdreams-scr (portions copyright (c) 2026 kay-dutch, MIT).
+#[derive(Clone)]
+struct Tee {
+    file: Option<std::sync::Arc<std::sync::Mutex<std::fs::File>>>,
+}
+
+/// The log file's name, beside the settings (the installer's uninstaller
+/// deletes it by this name).
+const LOG_FILE: &str = "alien-aquarium.log";
+
+impl Tee {
+    fn open() -> Tee {
+        let file = Settings::path()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .and_then(|dir| {
+                std::fs::create_dir_all(&dir).ok()?;
+                let path = dir.join(LOG_FILE);
+                let too_big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 1 << 20);
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(!too_big)
+                    .truncate(too_big)
+                    .write(true)
+                    .open(path)
+                    .ok()
+            })
+            .map(|f| std::sync::Arc::new(std::sync::Mutex::new(f)));
+        Tee { file }
+    }
+}
+
+impl std::io::Write for Tee {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let _ = std::io::stderr().write_all(buf);
+        if let Some(file) = &self.file
+            && let Ok(mut f) = file.lock()
+        {
+            let _ = f.write_all(buf);
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if let Some(file) = &self.file
+            && let Ok(mut f) = file.lock()
+        {
+            let _ = f.flush();
+        }
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Tee {
+    type Writer = Tee;
+
+    fn make_writer(&'a self) -> Tee {
+        self.clone()
+    }
+}
+
 fn init_logging() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -38,7 +102,7 @@ fn init_logging() {
                 )
             }),
         )
-        .with_writer(std::io::stderr)
+        .with_writer(Tee::open())
         .with_target(false)
         .compact()
         .init();
@@ -515,9 +579,23 @@ fn main() -> Result<()> {
         .collect::<Result<_>>()?;
     match mode {
         Mode::Configure { parent } => {
-            // Settings come with the showcase (M5).
-            let _ = parent;
-            tracing::info!("no settings yet");
+            #[cfg(windows)]
+            {
+                let saved = configure::run(parent)?;
+                tracing::info!(saved, "settings dialog closed");
+            }
+            #[cfg(not(windows))]
+            {
+                // The macOS bundle has its Options sheet; here the file is
+                // shown, to edit by hand (or with --save).
+                let _ = parent;
+                let path = Settings::path().context("no settings directory on this system")?;
+                tracing::info!(path = %path.display(), "settings file");
+                let settings = Settings::load();
+                for line in settings.to_toml().context("encoding settings")?.lines() {
+                    tracing::info!("{line}");
+                }
+            }
             Ok(())
         }
         Mode::Dump { path } => {
