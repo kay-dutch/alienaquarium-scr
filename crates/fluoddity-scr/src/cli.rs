@@ -42,6 +42,9 @@ pub enum PaletteArg {
     Rainbow,
     /// Random shades in a random order, drawn per world.
     Random,
+    /// An animal's colouring (tiger, coral snake, nudibranch...), drawn
+    /// per world.
+    Animal,
 }
 
 /// How the program was asked to run.
@@ -231,7 +234,7 @@ pub struct Cli {
     #[arg(long, value_enum, default_value = "hex")]
     pub layout: LayoutArg,
 
-    /// The colours particles are drawn in (key c: another random palette).
+    /// The colours particles are drawn in (key c: another palette).
     #[arg(long, value_enum, default_value = "rainbow")]
     pub palette: PaletteArg,
 

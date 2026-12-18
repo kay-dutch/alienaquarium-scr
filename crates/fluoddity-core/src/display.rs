@@ -163,11 +163,13 @@ pub fn pack_cam_brush(
     if let Some(palette) = palette {
         let stops = &palette.stops[..palette.stops.len().min(crate::palette::MAX_STOPS)];
         f.i(14, stops.len() as i32);
-        for (i, c) in stops.iter().enumerate() {
+        f.f(15, palette.edge);
+        for (i, s) in stops.iter().enumerate() {
             let base = 16 + SWATCH_COUNT * 4 + i * 4;
-            f.f(base, c[0]);
-            f.f(base + 1, c[1]);
-            f.f(base + 2, c[2]);
+            f.f(base, s.color[0]);
+            f.f(base + 1, s.color[1]);
+            f.f(base + 2, s.color[2]);
+            f.f(base + 3, s.at);
         }
     }
     bytes
@@ -359,8 +361,12 @@ mod tests {
         let p = pack_cam_brush(&view, &config, Some(&palette));
         assert_eq!(p[56..60], (palette.stops.len() as i32).to_le_bytes());
         let pf = floats(&p);
-        assert_eq!(pf[176..179], palette.stops[0]);
-        assert_eq!(pf[176 + 4..179 + 4], palette.stops[1]);
+        assert_eq!(pf[15], palette.edge);
+        let s = palette.stops[1];
+        assert_eq!(
+            pf[176 + 4..176 + 8],
+            [s.color[0], s.color[1], s.color[2], s.at]
+        );
         assert_eq!(p[..56], b[..56]);
         let f = floats(&b);
         assert_eq!(f[..8], head);

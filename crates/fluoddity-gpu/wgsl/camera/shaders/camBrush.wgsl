@@ -44,7 +44,8 @@ struct CamBrushUniforms {
     // visible zero rather than a plausible wrong number.
     sprite     : vec4f,
     // x: color_mode(i)   y: highlighted cohort (< 0 = none)
-    // z: fluoddity-scr: palette stops in use(i), 0 = the HSV wheel   w: reserved
+    // z: fluoddity-scr: palette stops in use(i), 0 = the HSV wheel
+    // w: fluoddity-scr: half the palette's blend width, in turns
     flags      : vec4f,
     // ONE SLOT'S WHOLE APPEARANCE PER ENTRY, indexed by config_index:
     //
@@ -60,8 +61,9 @@ struct CamBrushUniforms {
     // became per-config: all four lanes are data now.
     swatches   : array<vec4f, 40>,
     // fluoddity-scr: the palette the signal modes read hue through instead of
-    // the HSV wheel: `palette_count()` stops, rgb in xyz, evenly spaced round
-    // the hue circle and blended smoothly (see `palette_color`).
+    // the HSV wheel: `palette_count()` stops, rgb in xyz, in w where each
+    // one's share of the hue circle starts (ascending), blended into each
+    // other at the boundaries (see `palette_color`).
     palette    : array<vec4f, 16>,
 }
 
@@ -245,16 +247,29 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
 fn palette_count() -> i32 { return clamp(bitcast<i32>(u.flags.z), 0, 16); }
 
 // fluoddity-scr: a hue (periodic, like the wheel's) as a colour of the
-// palette: the stops evenly spaced round the circle, each held pure over the
-// middle of its span and blending smoothly into the next over the rest, so a
-// creature's gradients stay smooth whatever order the colours come in, and
-// the blends (which pass near grey between distant hues) stay short.
+// palette: the stop whose share of the circle holds it, pure over the middle
+// of its share and blending smoothly into its neighbours within `flags.w` of
+// either boundary, so a creature's gradients stay smooth whatever order the
+// colours come in, and the blends (which pass near grey between distant
+// hues) stay short. Mirrors `Palette::color` in fluoddity-core.
 fn palette_color(hue: f32) -> vec3f {
     let n = palette_count();
-    let x = fract(hue) * f32(n);
-    let i = i32(floor(x)) % n;
-    let t = smoothstep(0.3, 0.7, x - floor(x));
-    return mix(u.palette[i].xyz, u.palette[(i + 1) % n].xyz, t);
+    let x = fract(hue);
+    var i = n - 1;
+    for (var k = 0; k < n; k++) {
+        if (u.palette[k].w <= x) { i = k; }
+    }
+    let prev = (i + n - 1) % n;
+    let next = (i + 1) % n;
+    let start = u.palette[i].w;
+    var end = u.palette[next].w;
+    var y = x;
+    if (y < start) { y += 1.0; }
+    if (end <= start) { end += 1.0; }
+    let e = max(u.flags.w, 1e-4);
+    var c = mix(u.palette[prev].xyz, u.palette[i].xyz, smoothstep(start - e, start + e, y));
+    c = mix(c, u.palette[next].xyz, smoothstep(end - e, end + e, y));
+    return c;
 }
 
 fn hsv2rgb(c: vec3f) -> vec3f {

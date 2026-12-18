@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use fluoddity_core::desk::{Desk, Rect};
 use fluoddity_core::display::Look;
-use fluoddity_core::palette::Palette;
+use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
 use fluoddity_gpu::display::Mode as ViewMode;
 use fluoddity_gpu::frame::{Screen as FrameScreen, frame};
@@ -63,9 +63,10 @@ pub struct Options {
     pub interval: Option<Duration>,
     /// Fading through black between presets.
     pub fade: Duration,
-    /// Random palettes from this seed, a fresh one per world (key c: the
-    /// next); none: upstream's rainbow (key w goes back to it).
-    pub palette: Option<u64>,
+    /// Palettes of this kind from this seed, a fresh one per world (key c:
+    /// the next, a: animal or random); none: upstream's rainbow (key w goes
+    /// back to it).
+    pub palette: Option<(Kind, u64)>,
 }
 
 /// Where a window's screen sits on the desk.
@@ -517,12 +518,12 @@ impl App {
     /// Draw the next random palette, when palettes are on, for every
     /// screen.
     fn next_palette(&mut self) {
-        let Some(seed) = self.options.palette else {
+        let Some((kind, seed)) = self.options.palette else {
             return;
         };
-        let palette = Palette::random(seed.wrapping_add(self.palettes));
+        let palette = Palette::draw(kind, seed.wrapping_add(self.palettes));
         self.palettes += 1;
-        tracing::info!(stops = ?palette.stops, "palette");
+        tracing::info!(name = palette.name, stops = palette.stops.len(), "palette");
         for screen in &mut self.screens {
             screen.display.palette = Some(palette.clone());
         }
@@ -887,7 +888,7 @@ impl ApplicationHandler<Tick> for App {
         if !self.exits_on_input() {
             tracing::info!(
                 windows = self.screens.len(),
-                "windows open; n or Space the next preset, p the previous, r restart, t trail view, b motion blur, c another palette, w the rainbow, Esc quits"
+                "windows open; n or Space the next preset, p the previous, r restart, t trail view, b motion blur, c another palette, a animal or random palettes, w the rainbow, Esc quits"
             );
         }
     }
@@ -990,8 +991,18 @@ impl ApplicationHandler<Tick> for App {
                     }
                     Key::Character(c) if c == "c" => {
                         if self.options.palette.is_none() {
-                            self.options.palette = Some(clock_seed());
+                            self.options.palette = Some((Kind::Animal, clock_seed()));
                         }
+                        self.next_palette();
+                    }
+                    Key::Character(c) if c == "a" => {
+                        let (kind, seed) =
+                            self.options.palette.unwrap_or((Kind::Random, clock_seed()));
+                        let kind = match kind {
+                            Kind::Animal => Kind::Random,
+                            Kind::Random => Kind::Animal,
+                        };
+                        self.options.palette = Some((kind, seed));
                         self.next_palette();
                     }
                     Key::Character(c) if c == "w" => {
@@ -1096,7 +1107,9 @@ pub fn run(options: Options) -> Result<()> {
             })
             .context("starting the pacing thread")?;
     }
-    let palette = options.palette.map(Palette::random);
+    let palette = options
+        .palette
+        .map(|(kind, seed)| Palette::draw(kind, seed));
     let mut app = App {
         preset: options.preset,
         palette,

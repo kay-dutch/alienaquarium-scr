@@ -16,7 +16,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use fluoddity_core::desk::{Desk, Rect};
-use fluoddity_core::palette::Palette;
+use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
 use fluoddity_gpu::display::Mode as ViewMode;
 use fluoddity_gpu::frame::{Screen, frame};
@@ -73,9 +73,19 @@ pub(crate) fn clock_seed() -> u64 {
         .map_or(1, |d| d.as_nanos() as u64)
 }
 
-/// The first random palette's seed, or none for the rainbow.
-fn palette_seed(cli: &Cli) -> Option<u64> {
-    (cli.palette == PaletteArg::Random).then(|| cli.palette_seed.unwrap_or_else(clock_seed))
+/// The kind of palette and the first one's seed, or none for the rainbow.
+fn palette_choice(cli: &Cli) -> Option<(Kind, u64)> {
+    let kind = match cli.palette {
+        PaletteArg::Rainbow => return None,
+        PaletteArg::Random => Kind::Random,
+        PaletteArg::Animal => Kind::Animal,
+    };
+    Some((kind, cli.palette_seed.unwrap_or_else(clock_seed)))
+}
+
+/// The first palette from the command line.
+fn first_palette(cli: &Cli) -> Option<Palette> {
+    palette_choice(cli).map(|(kind, seed)| Palette::draw(kind, seed))
 }
 
 fn view_mode(cli: &Cli) -> ViewMode {
@@ -120,7 +130,7 @@ fn survey_options<'a>(cli: &Cli, desk: &'a Desk, last_frame_only: bool) -> surve
         at,
         look: cli.look(),
         last_frame_only,
-        palette: palette_seed(cli),
+        palette: palette_choice(cli),
     }
 }
 
@@ -239,7 +249,7 @@ fn dump(cli: &Cli, preset: &Preset, path: &Path) -> Result<()> {
             let size = [px(r.w).max(1) as u32, px(r.h).max(1) as u32];
             let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
             display.mode = view_mode(cli);
-            display.palette = palette_seed(cli).map(Palette::random);
+            display.palette = first_palette(cli);
             let at = [px(r.x - b.x) as usize, px(r.y - b.y) as usize];
             (display, Offscreen::new(&gpu, size), size, at)
         })
@@ -332,7 +342,7 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
     simulation.set_layout(cli.layout.into());
     let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
     display.mode = view_mode(cli);
-    display.palette = palette_seed(cli).map(Palette::random);
+    display.palette = first_palette(cli);
     let target = Offscreen::new(&gpu, size);
     let view = desk.view(0, size);
     // At most `IN_FLIGHT` frames queued, as a swap chain allows: with no
@@ -508,7 +518,7 @@ fn main() -> Result<()> {
                 presets,
                 interval,
                 fade: secs(cli.fade).unwrap_or_default(),
-                palette: palette_seed(&cli),
+                palette: palette_choice(&cli),
             })
         }
     }

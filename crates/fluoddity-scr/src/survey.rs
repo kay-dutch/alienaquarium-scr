@@ -17,7 +17,7 @@ use fluoddity_core::desk::Desk;
 use fluoddity_core::metrics::{
     self, BodyStats, CreatureSize, Density, FrameStats, Probe, Segmentation,
 };
-use fluoddity_core::palette::Palette;
+use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
 use fluoddity_gpu::frame::{Screen, frame};
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
@@ -52,9 +52,9 @@ pub struct Options<'a> {
     /// Save the frame of the last moment only (searches: thousands of
     /// candidates).
     pub last_frame_only: bool,
-    /// Random palettes, the n-th preset's from this seed plus n; none: the
-    /// rainbow.
-    pub palette: Option<u64>,
+    /// Palettes of this kind, the n-th preset's from this seed plus n;
+    /// none: the rainbow.
+    pub palette: Option<(Kind, u64)>,
 }
 
 /// The positions' density and segmentation at one sample.
@@ -117,7 +117,10 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
         simulation.set_preset(&preset.saved.configs[0], preset.saved.world);
         display.palette = options
             .palette
-            .map(|seed| Palette::random(seed.wrapping_add(n as u64)));
+            .map(|(kind, seed)| Palette::draw(kind, seed.wrapping_add(n as u64)));
+        if let Some(palette) = &display.palette {
+            tracing::info!(preset = preset.name, palette = palette.name, "palette");
+        }
         let wrap = preset.saved.world.boundary == Boundary::Wrap;
         let mut frame_no = 0u32;
         for &seconds in &options.at {
