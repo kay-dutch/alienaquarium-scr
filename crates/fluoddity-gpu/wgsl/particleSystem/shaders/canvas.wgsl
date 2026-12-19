@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/canvas.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Unchanged.
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/canvas.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (a compute pass).
 // ============================================================================
 // canvas.wgsl -- the trail canvas's decay and diffuse pass.
 //
@@ -40,6 +40,14 @@ struct CanvasUniforms {
 @group(0) @binding(0) var<uniform> u : CanvasUniforms;
 @group(1) @binding(0) var canvas_texture : texture_2d<f32>;
 @group(1) @binding(1) var canvas_sampler : sampler;
+// fluoddity-scr: the back canvas, written directly. A COMPUTE pass instead of
+// upstream's fullscreen render pass, so every sub-step's entity update and
+// canvas update run as dispatches of one compute pass: no switch between
+// compute and render per sub-step (on tiled GPUs each switch stores and
+// reloads the whole target). Two half floats in a four-channel texel:
+// `rg16float` is no portable storage format, `rgba16float` is, and its r and
+// g round exactly as the old render target's did.
+@group(1) @binding(2) var canvas_out : texture_storage_2d<rgba16float, write>;
 
 fn frame_count() -> i32 { return bitcast<i32>(u.flags.x); }
 
@@ -59,49 +67,9 @@ fn take_splat(pixel: vec2u) -> vec4f {
     return vec4f(value, 0.0, 0.0);
 }
 
-struct VsOut {
-    @builtin(position) clip : vec4f,
-    @location(0) uv : vec2f,
-}
-
-// The fullscreen triangle-strip quad, from the vertex index alone.
-//
-// Four vertices in STRIP order: (-1,-1) (1,-1) (-1,1) (1,1). The desktop draws
-// two triangles from a 6-vertex VBO; the shape covered is identical.
-//
-// ---------------------------------------------------------------------------
-// THE V FLIP, AND WHY IT IS NOT IN THE GLSL
-// ---------------------------------------------------------------------------
-// fullscreen_quad.vert:7 is `uv = in_position * 0.5 + 0.5`, with no flip. That
-// is correct THERE because OpenGL's framebuffer origin is BOTTOM-left: row 0 of
-// the render target sits at NDC y = -1, which is also where uv.y = 0 samples.
-// The two agree, so a fragment always reads the texel it is about to write.
-//
-// WebGPU's framebuffer origin is TOP-left. Row 0 sits at NDC y = +1 while
-// uv.y = 0 still samples row 0, so the unflipped formula makes every fragment
-// read the texel MIRRORED about the horizontal axis instead of its own.
-//
-// That is not a cosmetic upside-down image -- this pass is a feedback loop, and
-// reading the wrong row means the decay and the 5-tap diffusion operate on the
-// mirror of the trail field. Measured cost: the canvas held ~3x less energy by
-// sub-step 3, and the simulation settled into visibly different dynamics (many
-// small curls instead of large sweeping arcs). It looks like a physics
-// difference, not like a flipped picture, which is what makes it dangerous.
-@vertex
-fn vs_main(@builtin(vertex_index) vi : u32) -> VsOut {
-    var corners = array<vec2f, 4>(
-        vec2f(-1.0, -1.0),
-        vec2f( 1.0, -1.0),
-        vec2f(-1.0,  1.0),
-        vec2f( 1.0,  1.0),
-    );
-    let p = corners[vi];
-
-    var out : VsOut;
-    out.clip = vec4f(p, 0.0, 1.0);
-    out.uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
-    return out;
-}
+// fluoddity-scr: upstream's fullscreen quad and its V flip are gone with the
+// render pass: each invocation is one texel, `uv` its centre, and texel
+// (x, y) is row y from the top as `deposit` and the samples read it.
 
 // The diffusion stencil reaches one texel past the edge, so it has to obey the
 // same boundary the particles do: wrap across the seam only in BC_WRAP,
@@ -135,14 +103,14 @@ fn get_blur(pos: vec2f, diffusion_constant: f32) -> vec4f {
     return (get_can(pos) * K + nc + sc + wc + ec) / (4.0 + K);
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4f {
+// fluoddity-scr: upstream's fragment body, as a function of the texel.
+fn canvas_value(pixel: vec2u, uv: vec2f) -> vec4f {
     // FRAME 0 IS THE TRAIL CLEAR. This is not bookkeeping -- `reset()` on the
     // host does nothing but set frame_count to 0, and this line is what
     // actually erases the canvas (see particle_system.py:259-275).
     // Drained BEFORE the frame-0 early out, so a reset still leaves the
     // accumulator empty.
-    let splat_add = take_splat(vec2u(in.clip.xy));
+    let splat_add = take_splat(pixel);
 
     if (frame_count() == 0) { return vec4f(0.0, 0.0, 0.0, 0.0); }
 
@@ -155,12 +123,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     if (TRAIL_DIFFUSION > 0.0) {
         TRAIL_DIFFUSION = TRAIL_DIFFUSION * TRAIL_DIFFUSION;      // better scaling for slider
         TRAIL_DIFFUSION = 4.0 / (pow(5.0, TRAIL_DIFFUSION) - 1.0); // better scaling for slider
-        canvas_color = get_blur(in.uv, TRAIL_DIFFUSION);
+        canvas_color = get_blur(uv, TRAIL_DIFFUSION);
     }
     else {
         // Unreachable as written -- the clamp above has a floor of 0.001, so
         // the branch above always wins. Kept because the GLSL keeps it.
-        canvas_color = textureSampleLevel(canvas_texture, canvas_sampler, in.uv, 0.0);
+        canvas_color = textureSampleLevel(canvas_texture, canvas_sampler, uv, 0.0);
     }
     // Decay by persistence, THEN add this step's deposits: the order the
     // desktop's separate brush pass gave them, which the presets were tuned
@@ -171,4 +139,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
     // common.wgsl). It also catches a deposit pile-up in the same step.
     return clamp(canvas_color * TRAIL_PERSISTENCE + splat_add,
                  vec4f(-CANVAS_VALUE_MAX), vec4f(CANVAS_VALUE_MAX));
+}
+
+// fluoddity-scr: one invocation per texel of the back canvas.
+@compute @workgroup_size(8, 8)
+fn cs_main(@builtin(global_invocation_id) id : vec3u) {
+    let size = textureDimensions(canvas_texture, 0);
+    if (id.x >= size.x || id.y >= size.y) { return; }
+    let uv = (vec2f(id.xy) + 0.5) / vec2f(size);
+    textureStore(canvas_out, id.xy, canvas_value(id.xy, uv));
 }

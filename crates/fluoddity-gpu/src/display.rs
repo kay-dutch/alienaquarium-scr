@@ -154,7 +154,7 @@ fn pipeline(
 /// `groups` (each with its dynamic offsets).
 fn draw(
     encoder: &mut wgpu::CommandEncoder,
-    label: &str,
+    label: &'static str,
     view: &wgpu::TextureView,
     load: wgpu::LoadOp<wgpu::Color>,
     pipeline: &wgpu::RenderPipeline,
@@ -173,7 +173,7 @@ fn draw(
             },
         })],
         depth_stencil_attachment: None,
-        timestamp_writes: None,
+        timestamp_writes: crate::timing::render(label),
         occlusion_query_set: None,
         multiview_mask: None,
     });

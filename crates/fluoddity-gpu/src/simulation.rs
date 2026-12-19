@@ -16,11 +16,16 @@ use fluoddity_core::slots::config_slots;
 
 use crate::shaders;
 
-/// The canvas's texel format: two half floats (velocity), filterable and
-/// blendable without device features (`CANVAS_FORMAT`).
-pub const CANVAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
+/// The canvas's texel format: half floats (velocity in r and g),
+/// filterable without device features. Ours: four channels where upstream
+/// has two (`rg16float`), because the canvas update is a compute pass
+/// writing it as a storage texture and `rgba16float` is the portable half
+/// float storage format; r and g round as before, b and a stay 0.
+pub const CANVAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The painted field's format, for its 1×1 stand-in (`FIELD_FORMAT`).
 const FIELD_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Texels a side of the canvas update's workgroups (`canvas.wgsl`).
+const CANVAS_WORKGROUP: u32 = 8;
 /// Entities per workgroup of the entity update (`WORKGROUP_SIZE`).
 const WORKGROUP_SIZE: u32 = 256;
 /// Config slots per workgroup of the rule bake.
@@ -104,7 +109,7 @@ pub struct Simulation {
     uniform_slots: u32,
 
     entity_pipeline: wgpu::ComputePipeline,
-    canvas_pipeline: wgpu::RenderPipeline,
+    canvas_pipeline: wgpu::ComputePipeline,
     rules_pipeline: wgpu::ComputePipeline,
     entity_state_layout: wgpu::BindGroupLayout,
     canvas_uniform_layout: wgpu::BindGroupLayout,
@@ -197,7 +202,6 @@ impl Simulation {
         entity_count: u32,
     ) -> Simulation {
         let compute = wgpu::ShaderStages::COMPUTE;
-        let fragment = wgpu::ShaderStages::FRAGMENT;
         let sqrt_world_size = fluoddity_core::sizing::sqrt_world_size(entity_count);
 
         // Sized exactly: the shader's bounds check and its cohort division
@@ -244,7 +248,7 @@ impl Simulation {
                 dimension: wgpu::TextureDimension::D2,
                 format: CANVAS_FORMAT,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::STORAGE_BINDING
                     | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
@@ -345,17 +349,30 @@ impl Simulation {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("canvas state"),
                 entries: &[
-                    dynamic_uniform(0, fragment, pack::CANVAS_UNIFORM_SIZE),
-                    storage(1, fragment, false),
+                    dynamic_uniform(0, compute, pack::CANVAS_UNIFORM_SIZE),
+                    storage(1, compute, false),
                 ],
             });
         let canvas_texture_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("canvas textures"),
-                entries: &[texture(0, fragment), sampler(1, fragment)],
+                entries: &[
+                    texture(0, compute),
+                    sampler(1, compute),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: compute,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: CANVAS_FORMAT,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
             });
         let module = shader(device, "canvas", shaders::CANVAS);
-        let canvas_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let canvas_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("canvas update"),
             layout: Some(
                 &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -367,25 +384,9 @@ impl Simulation {
                     immediate_size: 0,
                 }),
             ),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(CANVAS_FORMAT.into())],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
+            module: &module,
+            entry_point: Some("cs_main"),
+            compilation_options: Default::default(),
             cache: None,
         });
 
@@ -458,6 +459,10 @@ impl Simulation {
                         wgpu::BindGroupEntry {
                             binding: 1,
                             resource: wgpu::BindingResource::Sampler(&samplers[wrap]),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(&canvases[1 - front].view),
                         },
                     ],
                 })
@@ -747,7 +752,7 @@ impl Simulation {
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("respawn"),
-            timestamp_writes: None,
+            timestamp_writes: crate::timing::compute("respawn"),
         });
         pass.set_pipeline(&self.respawn_pipeline);
         pass.set_bind_group(0, &group, &[]);
@@ -846,12 +851,14 @@ impl Simulation {
     }
 
     /// Record `steps` sub-steps into `encoder`, calling `after_step`
-    /// after each (with its index) so the display can sample mid-frame
-    /// (`runFrame`). Their uniforms are written first, through the queue.
+    /// after each step `renders_after` names (with its index) so the
+    /// display can sample mid-frame (`runFrame`; upstream calls it after
+    /// every step). Their uniforms are written first, through the queue.
     pub fn run_frame(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         steps: u32,
+        renders_after: impl Fn(u32) -> bool,
         mut after_step: impl FnMut(&mut wgpu::CommandEncoder, &Simulation, u32),
     ) {
         let steps = steps.max(1);
@@ -890,10 +897,28 @@ impl Simulation {
             .write_buffer(&self.canvas_uniforms, 0, &canvas_bytes);
 
         self.record_rule_bake(encoder);
-        for i in 0..steps {
-            self.update_entities(encoder, i);
-            self.update_canvas(encoder, i);
-            after_step(encoder, self, i);
+        // Ours: the sub-steps between renders run in ONE compute pass, each
+        // an entity dispatch then a canvas dispatch (every dispatch is its
+        // own usage scope, so each sees the last one's writes).
+        let mut i = 0;
+        while i < steps {
+            {
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("sub-steps"),
+                    timestamp_writes: crate::timing::compute("sub-steps"),
+                });
+                loop {
+                    self.update_entities(&mut pass, i);
+                    self.update_canvas(&mut pass, i);
+                    i += 1;
+                    if i == steps || renders_after(i - 1) {
+                        break;
+                    }
+                }
+            }
+            if renders_after(i - 1) {
+                after_step(encoder, self, i - 1);
+            }
         }
         self.frame = frame;
     }
@@ -971,7 +996,7 @@ impl Simulation {
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("cohort rules"),
-            timestamp_writes: None,
+            timestamp_writes: crate::timing::compute("cohort rules"),
         });
         pass.set_pipeline(&self.rules_pipeline);
         pass.set_bind_group(0, &self.rules_group, &[]);
@@ -1028,46 +1053,26 @@ impl Simulation {
         )
     }
 
-    fn update_entities(&self, encoder: &mut wgpu::CommandEncoder, slot: u32) {
+    fn update_entities(&self, pass: &mut wgpu::ComputePass<'_>, slot: u32) {
         let (wrap, front) = self.texture_group();
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("entity update"),
-            timestamp_writes: None,
-        });
         pass.set_pipeline(&self.entity_pipeline);
         pass.set_bind_group(0, &self.entity_state, &[slot * self.entity_stride as u32]);
         pass.set_bind_group(1, &self.entity_textures[wrap][front], &[]);
         pass.dispatch_workgroups(self.entity_count.div_ceil(WORKGROUP_SIZE), 1, 1);
     }
 
-    fn update_canvas(&mut self, encoder: &mut wgpu::CommandEncoder, slot: u32) {
+    fn update_canvas(&mut self, pass: &mut wgpu::ComputePass<'_>, slot: u32) {
         let (wrap, front) = self.texture_group();
-        let back = 1 - front;
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("canvas update"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.canvases[back].view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    // Every texel is written; the clear is a hint to tilers.
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.canvas_pipeline);
-            pass.set_bind_group(0, &self.canvas_state, &[slot * self.canvas_stride as u32]);
-            pass.set_bind_group(1, &self.canvas_textures[wrap][front], &[]);
-            pass.draw(0..4, 0..1);
-        }
+        pass.set_pipeline(&self.canvas_pipeline);
+        pass.set_bind_group(0, &self.canvas_state, &[slot * self.canvas_stride as u32]);
+        pass.set_bind_group(1, &self.canvas_textures[wrap][front], &[]);
+        pass.dispatch_workgroups(
+            self.canvas_size[0].div_ceil(CANVAS_WORKGROUP),
+            self.canvas_size[1].div_ceil(CANVAS_WORKGROUP),
+            1,
+        );
         // The swap: what this pass wrote is what the next step senses.
-        self.front = back;
+        self.front = 1 - front;
     }
 }
 
@@ -1205,7 +1210,7 @@ mod tests {
                 for _ in 0..frames {
                     let mut encoder = gpu.device.create_command_encoder(&Default::default());
                     before(&mut encoder, simulation);
-                    simulation.run_frame(&mut encoder, 2, |_, _, _| {});
+                    simulation.run_frame(&mut encoder, 2, |_| false, |_, _, _| {});
                     gpu.queue.submit([encoder.finish()]);
                 }
             };

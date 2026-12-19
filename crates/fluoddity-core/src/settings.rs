@@ -11,8 +11,17 @@ use crate::preset::Preset;
 /// The settings file's layout version.
 pub const VERSION: u32 = 1;
 
-/// The frame rates offered.
-pub const FPS_CHOICES: [u32; 3] = [15, 30, 60];
+/// The frame rates offered, Auto ([`crate::pace::AUTO`], 0) first.
+pub const FPS_CHOICES: [u32; 4] = [crate::pace::AUTO, 15, 30, 60];
+
+/// What the dialogs call a frame rate choice.
+pub fn fps_label(fps: u32) -> String {
+    if fps == crate::pace::AUTO {
+        "Auto (60 when the machine can spare it)".to_owned()
+    } else {
+        format!("{fps} fps")
+    }
+}
 
 /// The minutes per world offered.
 pub const INTERVAL_CHOICES: [u32; 5] = [1, 2, 3, 5, 10];
@@ -233,7 +242,9 @@ pub struct Settings {
     pub size: SizeChoice,
     /// Captions: the name at the start, each world's as it begins.
     pub subtitles: bool,
-    /// Frames a second: 15, 30 or 60.
+    /// Frames a second: 15, 30 or 60, or 0 for Auto (see
+    /// [`crate::pace`]). Auto is the default since it was added; a file
+    /// that names a rate keeps it.
     pub fps: u32,
     /// Which screens run it, counted left to right (then top to bottom)
     /// as the desktop lays them out; screens past the end of the list are
@@ -253,7 +264,7 @@ impl Default for Settings {
             speed: SpeedChoice::Normal,
             size: SizeChoice::Normal,
             subtitles: true,
-            fps: 30,
+            fps: crate::pace::AUTO,
             monitors: Vec::new(),
         }
     }
@@ -360,7 +371,9 @@ impl Settings {
                 .min_by_key(|&&c| c.abs_diff(v))
                 .unwrap_or(&choices[0])
         };
-        self.fps = nearest(&FPS_CHOICES, self.fps);
+        if self.fps != crate::pace::AUTO {
+            self.fps = nearest(&FPS_CHOICES[1..], self.fps);
+        }
         self.interval = nearest(&INTERVAL_CHOICES, self.interval);
         if !self.monitors.is_empty() && !self.monitors.iter().any(|&on| on) {
             // Every screen off would be no screen saver at all.
@@ -423,7 +436,7 @@ impl Settings {
              #   speed      \"calm\", \"normal\" or \"lively\"\n\
              #   size       creature size: \"large\", \"normal\" or \"fine\"\n\
              #   subtitles  true or false\n\
-             #   fps        15, 30 or 60\n\
+             #   fps        0 (auto: 60, or 30 on battery or when busy), 15, 30 or 60\n\
              #   monitors   [true, false, ...] per screen left to right (missing = on)\n\n{body}"
         ))
     }
@@ -476,7 +489,7 @@ mod tests {
         assert_eq!(d.steps_per_frame(30), 10);
         assert_eq!(d.points_per_texel(), 2.0);
         assert!(d.subtitles);
-        assert_eq!(d.fps, 30);
+        assert_eq!(d.fps, crate::pace::AUTO);
         assert!(d.monitors.is_empty());
         let dir =
             std::env::temp_dir().join(format!("alien-aquarium-settings-{}", std::process::id()));

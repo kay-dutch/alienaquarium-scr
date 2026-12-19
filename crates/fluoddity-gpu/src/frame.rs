@@ -38,13 +38,16 @@ pub fn frame(
         );
         s.display.clear_accumulator(encoder);
     }
-    simulation.run_frame(encoder, steps, |encoder, simulation, step| {
-        if schedule.samples_after(step) {
+    simulation.run_frame(
+        encoder,
+        steps,
+        |step| schedule.samples_after(step),
+        |encoder, simulation, _| {
             for s in screens.iter_mut() {
                 s.display.render(encoder, simulation);
             }
-        }
-    });
+        },
+    );
     for s in screens.iter_mut() {
         s.display.present(encoder, s.target, &s.view, look);
     }

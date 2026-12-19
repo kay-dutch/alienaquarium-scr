@@ -12,6 +12,7 @@ pub mod evolution;
 pub mod framing;
 pub mod layout;
 pub mod metrics;
+pub mod pace;
 pub mod pack;
 pub mod palette;
 pub mod preset;

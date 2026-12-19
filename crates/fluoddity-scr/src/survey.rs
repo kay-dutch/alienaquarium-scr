@@ -237,7 +237,7 @@ fn advance(
 ) -> Result<()> {
     while *frame_no < to {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        simulation.run_frame(&mut encoder, steps, |_, _, _| {});
+        simulation.run_frame(&mut encoder, steps, |_| false, |_, _, _| {});
         gpu.queue.submit([encoder.finish()]);
         *frame_no += 1;
         // Keep at most a few frames queued (see `--bench`).

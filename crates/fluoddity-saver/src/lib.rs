@@ -31,7 +31,7 @@ use anyhow::{Context, Result};
 use fluoddity_core::desk::{Desk, Rect};
 use fluoddity_core::settings::{
     FPS_CHOICES, FramingChoice, INTERVAL_CHOICES, LookChoice, PaletteChoice, Play, Settings,
-    SizeChoice, SpeedChoice,
+    SizeChoice, SpeedChoice, fps_label,
 };
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
 use fluoddity_gpu::show::{Output, Show, ShowOptions};
@@ -267,6 +267,11 @@ struct Aquarium {
     next_id: u64,
     /// When the last frame was drawn (by any view).
     last_frame: Option<Instant>,
+    /// Frames a second now: the setting's, or Auto's 60 or 30 as the
+    /// machine allows (asked each tick, answered every few seconds).
+    target_fps: u32,
+    /// Asked whether Auto can draw at 60.
+    machine: fluoddity_gpu::machine::Machine,
     /// Seconds of frames drawn.
     clock: f64,
     /// `ALIEN_AQUARIUM_SAVER_SNAPSHOT=file.png`: every screen written
@@ -316,6 +321,8 @@ impl Aquarium {
             screens: Vec::new(),
             next_id: 1,
             last_frame: None,
+            target_fps: fluoddity_core::pace::LIGHT_FPS,
+            machine: fluoddity_gpu::machine::Machine::new(),
             clock: 0.0,
             snapshot,
         })
@@ -422,8 +429,12 @@ impl Aquarium {
         if self.screens.is_empty() {
             return false;
         }
+        let fps = self.settings.fps;
+        let constrained = fps == fluoddity_core::pace::AUTO && self.machine.constrained();
+        self.target_fps = fluoddity_core::pace::target_fps(fps, constrained);
+        let frame = 1.0 / f64::from(self.target_fps.max(1));
         let now = Instant::now();
-        let period = 1.0 / f64::from(self.settings.fps.max(1)) - 0.002;
+        let period = frame - 0.002;
         if self
             .last_frame
             .is_some_and(|t| now.duration_since(t).as_secs_f64() < period)
@@ -432,9 +443,10 @@ impl Aquarium {
         }
         // The show's clock runs on the frames' real spacing, a pause
         // (nobody looking) counting as at most a quarter second.
-        let dt = self
-            .last_frame
-            .map_or(0.0, |t| now.duration_since(t).as_secs_f64().min(0.25));
+        let dt = self.last_frame.map_or(0.0, |t| {
+            // Snapped to the frame grid: equal steps however the link wakes.
+            fluoddity_core::pace::snap(now.duration_since(t).as_secs_f64().min(0.25), frame)
+        });
         self.last_frame = Some(now);
         let reference = self.placement.as_ref().map_or(0, |p| p.reference);
         let mut outputs: Vec<Output<'_>> = self
@@ -588,7 +600,7 @@ impl Hub {
     fn fps(&self) -> f32 {
         self.aquarium
             .try_borrow()
-            .map_or(30.0, |a| a.settings.fps as f32)
+            .map_or(30.0, |a| a.target_fps as f32)
     }
 }
 
@@ -681,7 +693,7 @@ define_class!(
                 watch_lifecycle(mtm);
                 // Where there is no display link (before macOS 14), the
                 // host's timer paces the frames at the rate asked for.
-                let fps = Settings::load().fps.max(1);
+                let fps = fluoddity_core::pace::nominal_fps(Settings::load().fps).max(1);
                 // SAFETY: plain setter on a fully initialised view.
                 unsafe { this.setAnimationTimeInterval(1.0 / f64::from(fps) as NSTimeInterval) };
                 tracing::info!(
@@ -1613,7 +1625,7 @@ impl SettingsSheet {
 
         y -= 40.0;
         label("Frame rate", 20.0, y + 3.0, 140.0);
-        let fps_items: Vec<String> = FPS_CHOICES.iter().map(|f| format!("{f} fps")).collect();
+        let fps_items: Vec<String> = FPS_CHOICES.iter().map(|&f| fps_label(f)).collect();
         let fps_refs: Vec<&str> = fps_items.iter().map(String::as_str).collect();
         let fps = with_items(
             popup(160.0, y, 260.0),
@@ -1621,7 +1633,7 @@ impl SettingsSheet {
             FPS_CHOICES
                 .iter()
                 .position(|&f| f == settings.fps)
-                .unwrap_or(1),
+                .unwrap_or(0),
         );
 
         y -= 40.0;

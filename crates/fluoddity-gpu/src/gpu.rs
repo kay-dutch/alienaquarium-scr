@@ -160,6 +160,9 @@ impl Gpu {
             ..Default::default()
         }))
         .context("opening the graphics device")?;
+        if timing {
+            crate::timing::enable(&device, &queue);
+        }
 
         let errors = std::sync::atomic::AtomicU64::new(0);
         device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {

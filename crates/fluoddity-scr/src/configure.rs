@@ -10,7 +10,7 @@ use std::cell::Cell;
 use anyhow::Result;
 use fluoddity_core::settings::{
     FPS_CHOICES, FramingChoice, INTERVAL_CHOICES, LookChoice, PaletteChoice, Play, Settings,
-    SizeChoice, SpeedChoice,
+    SizeChoice, SpeedChoice, fps_label,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -676,7 +676,7 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
     );
     y += ROW;
     label("Frame rate", y);
-    let fps_items: Vec<String> = FPS_CHOICES.iter().map(|f| format!("{f} fps")).collect();
+    let fps_items: Vec<String> = FPS_CHOICES.iter().map(|&f| fps_label(f)).collect();
     let fps = combo(
         ID_FPS,
         y,
@@ -684,7 +684,7 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         FPS_CHOICES
             .iter()
             .position(|&f| f == settings.fps)
-            .unwrap_or(1),
+            .unwrap_or(0),
         FPS_CHOICES.len() as i32,
     );
     y += ROW;

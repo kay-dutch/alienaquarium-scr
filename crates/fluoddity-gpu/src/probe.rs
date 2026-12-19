@@ -253,7 +253,7 @@ mod tests {
         );
         for _ in 0..30 {
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
-            simulation.run_frame(&mut encoder, 4, |_, _, _| {});
+            simulation.run_frame(&mut encoder, 4, |_| false, |_, _, _| {});
             gpu.queue.submit([encoder.finish()]);
         }
         let grid = [desk.canvas[0] / 4, desk.canvas[1] / 4];

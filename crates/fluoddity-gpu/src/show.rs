@@ -55,11 +55,16 @@ pub struct ShowOptions {
     pub title: Option<(String, String)>,
     /// How frames are finished.
     pub look: Look,
-    /// Physics sub-steps per frame.
+    /// Physics sub-steps per frame (at `fps`).
     pub steps: u32,
+    /// Live runs: physics sub-steps a second, each frame taking as many as
+    /// its real time holds, so the worlds keep their pace at any frame
+    /// rate (Auto changes it as it goes). None: `steps` every frame (the
+    /// tools, reproducible).
+    pub steps_per_second: Option<f64>,
     /// Where grid-start presets place their cohorts.
     pub layout: Layout,
-    /// Frames a second (the framing's clock).
+    /// Frames a second (the framing's clock; Auto's nominal 60).
     pub fps: u32,
     /// Points per canvas texel.
     pub texel: f64,
@@ -130,6 +135,7 @@ impl ShowOptions {
             generation_seconds: GENERATION_SECONDS,
             seed,
         });
+        let fps = fluoddity_core::pace::nominal_fps(settings.fps);
         ShowOptions {
             presets: order.iter().map(|&i| presets[i].clone()).collect(),
             preset: 0,
@@ -143,9 +149,10 @@ impl ShowOptions {
                 membranes: settings.look == fluoddity_core::settings::LookChoice::Membranes,
                 ..Look::default()
             },
-            steps: settings.steps_per_frame(settings.fps),
+            steps: settings.steps_per_frame(fps),
+            steps_per_second: Some(f64::from(settings.speed.steps_per_second())),
             layout: Layout::default(),
-            fps: settings.fps,
+            fps,
             texel: settings.points_per_texel(),
             headless: false,
             tour,
@@ -196,6 +203,8 @@ pub struct Output<'a> {
 #[derive(Debug)]
 pub struct Show {
     options: ShowOptions,
+    /// The fraction of a sub-step carried to the next frame.
+    step_carry: f64,
     preset: usize,
     /// The show's clock, in seconds.
     time: f64,
@@ -244,6 +253,7 @@ impl Show {
             .palette
             .map(|(kind, seed)| Palette::draw(kind, seed));
         Show {
+            step_carry: 0.0,
             last_look: options.look,
             options,
             preset,
@@ -575,7 +585,15 @@ impl Show {
             .iter()
             .map(|o| self.view(o.index, o.display.size()))
             .collect();
-        let steps = self.options.steps;
+        let steps = match self.options.steps_per_second {
+            Some(per_second) if !self.options.headless => fluoddity_core::pace::steps_for(
+                dt,
+                per_second,
+                &mut self.step_carry,
+                self.options.steps.saturating_mul(4).max(4),
+            ),
+            _ => self.options.steps,
+        };
         let Some(simulation) = &mut self.simulation else {
             return None;
         };

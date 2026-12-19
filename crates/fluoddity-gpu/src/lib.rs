@@ -6,11 +6,13 @@ pub mod evolve;
 pub mod frame;
 pub mod framing;
 pub mod gpu;
+pub mod machine;
 pub mod offscreen;
 pub mod probe;
 pub mod shaders;
 pub mod show;
 pub mod simulation;
+pub mod timing;
 
 pub use display::Display;
 pub use gpu::Gpu;

@@ -551,9 +551,11 @@ dependencies = [
  "fluoddity-core",
  "image",
  "naga",
+ "objc2-foundation 0.3.2",
  "pollster",
  "tracing",
  "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
