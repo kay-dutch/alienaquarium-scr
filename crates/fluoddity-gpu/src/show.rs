@@ -261,6 +261,9 @@ impl Show {
     /// A show; nothing plays until [`Show::build`] gives it a desk.
     pub fn new(options: ShowOptions) -> Show {
         let preset = options.preset.min(options.presets.len().saturating_sub(1));
+        if let Some(first) = options.presets.get(preset) {
+            tracing::info!(category = %first.category, name = %first.name, at = "0.00", "preset");
+        }
         let mut captions = Timeline::default();
         if let Some((name, version)) = &options.title {
             captions.show(Caption::title(name, version), 0.0, subtitles::TITLE_SECONDS);
@@ -431,7 +434,12 @@ impl Show {
         self.preset = index.rem_euclid(n) as usize;
         self.slot_start = self.time;
         let preset = self.current().clone();
-        tracing::info!(category = %preset.category, name = %preset.name, "preset");
+        tracing::info!(
+            category = %preset.category,
+            name = %preset.name,
+            at = format_args!("{:.2}", self.time),
+            "preset"
+        );
         let species = self.species(&preset);
         let types = self.cell_types_of(&preset);
         if let Some(simulation) = &mut self.simulation {
