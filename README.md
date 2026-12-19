@@ -71,7 +71,7 @@ The Options button on macOS, Settings in Windows' Screen Saver Settings:
 | **Screens** | Which monitors show it. |
 
 **Reset** puts every setting back to its default (Evolution, Calm speed,
-Auto frame rate...); Save keeps it, Cancel backs out.
+30 frames a second...); Save keeps it, Cancel backs out.
 
 The settings live in a small text file:
 `~/Library/Application Support/AlienAquarium/settings.toml` on macOS,

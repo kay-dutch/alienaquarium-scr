@@ -439,7 +439,6 @@ fn dump(cli: &Cli, plan: Plan, with: &[&Preset], out: Out<'_>) -> Result<()> {
             ..cli.look()
         },
         steps: cli.tool_steps(),
-        steps_per_second: None,
         layout: cli.layout.into(),
         fps,
         texel: cli.tool_texel(),
@@ -842,10 +841,6 @@ fn main() -> Result<()> {
         mode => {
             // The saved settings with the command line's changes.
             let settings = cli.settings(Settings::load());
-            // The frame rate setting (Auto: 0) and the rate the show's
-            // clock and steps a frame are counted in.
-            let fps_setting = settings.fps;
-            let nominal_fps = fluoddity_core::pace::nominal_fps(fps_setting);
             if cli.save {
                 settings.save()?;
                 return Ok(());
@@ -925,15 +920,9 @@ fn main() -> Result<()> {
                     },
                     steps: cli
                         .steps
-                        .unwrap_or_else(|| settings.steps_per_frame(nominal_fps)),
-                    // Steps asked for are kept every frame; else the speed's
-                    // per second, at whatever rate Auto draws.
-                    steps_per_second: cli
-                        .steps
-                        .is_none()
-                        .then(|| f64::from(settings.speed.steps_per_second())),
+                        .unwrap_or_else(|| settings.steps_per_frame(settings.fps)),
                     layout: cli.layout.into(),
-                    fps: nominal_fps,
+                    fps: settings.fps,
                     texel: cli.texel.unwrap_or_else(|| settings.points_per_texel()),
                     headless: false,
                     tour,
@@ -951,7 +940,6 @@ fn main() -> Result<()> {
                 exit_after: cli.exit_after(),
                 size: cli.size,
                 monitors: settings.monitors.clone(),
-                fps: fps_setting,
             })
         }
     }

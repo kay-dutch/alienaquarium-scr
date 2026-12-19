@@ -46,8 +46,6 @@ pub struct Options {
     pub size: (u32, u32),
     /// Which monitors the saver covers, left to right (`settings::screens_on`).
     pub monitors: Vec<bool>,
-    /// The frame rate setting: 15, 30, 60, or `pace::AUTO`.
-    pub fps: u32,
 }
 
 /// Where a window's screen sits on the desk.
@@ -104,12 +102,6 @@ pub struct App {
     reference: usize,
     /// Shared with the pacing thread.
     pace: Arc<Pace>,
-    /// Asked whether Auto can draw at 60 (only in Auto).
-    machine: fluoddity_gpu::machine::Machine,
-    /// The first screen's refresh rate (0: not known yet, taken as 60 Hz).
-    refresh: f64,
-    /// Seconds a frame now: whole refreshes at the target rate.
-    period: f64,
     cursor_origin: Option<(f64, f64)>,
     global_origin: Option<(f64, f64)>,
     /// The monitors the saver covers, as (x, y, width, height) in desktop
@@ -455,13 +447,6 @@ impl App {
             format,
         );
         display.mode = self.options.view;
-        if self.screens.is_empty()
-            && let Some(mhz) = window
-                .current_monitor()
-                .and_then(|m| m.refresh_rate_millihertz())
-        {
-            self.refresh = fluoddity_core::pace::exact_refresh(f64::from(mhz) / 1000.0);
-        }
         self.screens.push(Screen {
             window,
             surface,
@@ -615,11 +600,9 @@ impl App {
         // The show's clock runs on the frames' real spacing, a pause (nobody
         // looking) counting as at most a quarter second.
         let now = Instant::now();
-        // Snapped to the frame grid, so motion advances in equal steps
-        // however the timer wakes.
-        let dt = self.last_frame.map_or(0.0, |t| {
-            fluoddity_core::pace::snap(now.duration_since(t).as_secs_f64().min(0.25), self.period)
-        });
+        let dt = self
+            .last_frame
+            .map_or(0.0, |t| now.duration_since(t).as_secs_f64().min(0.25));
         self.last_frame = Some(now);
         self.show.frame(gpu, &mut outputs, self.reference, dt);
         drop(outputs);
@@ -743,12 +726,6 @@ impl Pace {
         self.paused.load(Ordering::Relaxed)
     }
 
-    /// Tick every `seconds` from now on.
-    fn set_period(&self, seconds: f64) {
-        self.period_us
-            .store((seconds * 1.0e6).round().max(1.0) as u32, Ordering::Relaxed);
-    }
-
     fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
     }
@@ -779,28 +756,6 @@ impl Pace {
     }
 }
 
-impl App {
-    /// The frame rate to draw at now (Auto asks the machine), as whole
-    /// refreshes of the first screen, given to the pacing thread when it
-    /// changes.
-    fn retime(&mut self) {
-        let fps = self.options.fps;
-        let constrained = fps == fluoddity_core::pace::AUTO && self.machine.constrained();
-        let target = fluoddity_core::pace::target_fps(fps, constrained);
-        let period = fluoddity_core::pace::frame_period(self.refresh, target);
-        if (period - self.period).abs() > 1e-9 {
-            tracing::info!(
-                fps = target,
-                refresh = self.refresh,
-                period_ms = format_args!("{:.2}", period * 1e3),
-                "frame rate"
-            );
-            self.period = period;
-            self.pace.set_period(period);
-        }
-    }
-}
-
 impl ApplicationHandler<Tick> for App {
     /// A thread ticks at the frame rate and every screen is drawn on each
     /// tick (winit's timed wake-ups were too coarse on macOS, as NoSignal
@@ -828,7 +783,6 @@ impl ApplicationHandler<Tick> for App {
         if self.exit_checks(event_loop) || !self.recover_if_lost(event_loop) {
             return;
         }
-        self.retime();
         self.draw();
     }
 
@@ -1026,10 +980,7 @@ pub fn run(options: Options) -> Result<()> {
         .build()
         .context("creating the event loop")?;
     event_loop.set_control_flow(ControlFlow::Wait);
-    let pace = Arc::new(Pace::new(fluoddity_core::pace::target_fps(
-        options.fps,
-        true,
-    )));
+    let pace = Arc::new(Pace::new(options.show.fps));
     {
         let proxy = event_loop.create_proxy();
         let pace = Arc::clone(&pace);
@@ -1057,9 +1008,6 @@ pub fn run(options: Options) -> Result<()> {
         started: Instant::now(),
         last_frame: None,
         pace,
-        machine: fluoddity_gpu::machine::Machine::new(),
-        refresh: 0.0,
-        period: 0.0,
         cursor_origin: None,
         global_origin: None,
         covered: Vec::new(),

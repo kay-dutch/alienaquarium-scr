@@ -6,7 +6,6 @@ pub mod evolve;
 pub mod frame;
 pub mod framing;
 pub mod gpu;
-pub mod machine;
 pub mod offscreen;
 pub mod probe;
 pub mod shaders;
