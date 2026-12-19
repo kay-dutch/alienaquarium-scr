@@ -572,6 +572,16 @@ impl Show {
         self.queued = Some(self.preset as isize - 1);
     }
 
+    /// A change of world asked for or under way (the page not yet turned).
+    pub fn changing(&self) -> bool {
+        self.queued.is_some() || self.closing.is_some()
+    }
+
+    /// The preset playing is the list's last.
+    pub fn is_last(&self) -> bool {
+        self.preset + 1 >= self.options.presets.len()
+    }
+
     /// The world from its start again.
     pub fn restart(&mut self) {
         if let Some(simulation) = &mut self.simulation {

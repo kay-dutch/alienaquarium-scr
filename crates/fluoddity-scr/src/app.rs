@@ -46,6 +46,9 @@ pub struct Options {
     pub size: (u32, u32),
     /// Which monitors the saver covers, left to right (`settings::screens_on`).
     pub monitors: Vec<bool>,
+    /// `--review`: the file the verdicts are appended to (Space ok, Esc
+    /// drop, each going on to the next world).
+    pub review: Option<std::path::PathBuf>,
 }
 
 /// Where a window's screen sits on the desk.
@@ -188,6 +191,35 @@ fn tile_size(screen: Option<PhysicalSize<u32>>, n: usize) -> (u32, u32) {
 }
 
 impl App {
+    /// `--review`: append the world's verdict to the file and go on to the
+    /// next (after the last, quit). A key while the page turns is ignored,
+    /// so a double press cannot judge a world unseen.
+    fn judge(&mut self, event_loop: &ActiveEventLoop, verdict: &str) {
+        let Some(file) = &self.options.review else {
+            return;
+        };
+        if self.show.changing() {
+            return;
+        }
+        use std::io::Write as _;
+        let name = self.show.current().name.clone();
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .and_then(|mut f| writeln!(f, "{name} {verdict}"));
+        match written {
+            Ok(()) => tracing::info!(name, verdict, "judged"),
+            Err(e) => tracing::warn!(error = %e, file = %file.display(), "verdict not written"),
+        }
+        if self.show.is_last() {
+            tracing::info!("review done");
+            event_loop.exit();
+        } else {
+            self.show.next();
+        }
+    }
+
     fn exits_on_input(&self) -> bool {
         self.options.mode == Mode::Saver
     }
@@ -877,6 +909,17 @@ impl ApplicationHandler<Tick> for App {
                     tracing::info!(?logical_key, ?physical_key, "key pressed, exiting");
                     event_loop.exit();
                     return;
+                }
+                if self.options.review.is_some() {
+                    let verdict = match logical_key {
+                        Key::Named(NamedKey::Space) => Some("ok"),
+                        Key::Named(NamedKey::Escape) => Some("drop"),
+                        _ => None,
+                    };
+                    if let Some(verdict) = verdict {
+                        self.judge(event_loop, verdict);
+                        return;
+                    }
                 }
                 match logical_key {
                     Key::Named(NamedKey::Escape) => event_loop.exit(),

@@ -850,13 +850,28 @@ fn main() -> Result<()> {
             // without end), else the settings' `play` (a collection,
             // shuffled, or one preset).
             let interval = secs(cli.interval.unwrap_or(f64::from(settings.interval) * 60.0));
-            // `--evolve`, or `play = "evolution"` (when no `--only` or
-            // `--preset` chooses the worlds): every world evolves.
+            // `--evolve`, or `play = "evolution"` (when no `--review`,
+            // `--only` or `--preset` chooses the worlds): every world evolves.
             let evolving = cli.evolve
-                || (cli.only.is_none()
+                || (cli.review.is_none()
+                    && cli.only.is_none()
                     && cli.preset.is_none()
                     && Play::parse(&settings.play, &presets) == Play::Evolution);
+            let review = match (&cli.review, &cli.preset_dir) {
+                (Some(file), Some(dir)) => Some((file.clone(), review_list(file, dir)?)),
+                (Some(_), None) => anyhow::bail!("--review needs --preset-dir"),
+                _ => None,
+            };
             let (presets, index, interval, tour, chapters) = match (&cli.only, &cli.preset) {
+                _ if review.is_some() => {
+                    let list = review.as_ref().map(|(_, l)| l.clone()).unwrap_or_default();
+                    if list.is_empty() {
+                        tracing::info!("nothing left to review");
+                        return Ok(());
+                    }
+                    tracing::info!(presets = list.len(), "review");
+                    (list, 0, None, None, Vec::new())
+                }
                 (Some(names), _) => {
                     let chosen = names
                         .iter()
@@ -940,7 +955,22 @@ fn main() -> Result<()> {
                 exit_after: cli.exit_after(),
                 size: cli.size,
                 monitors: settings.monitors.clone(),
+                review: review.map(|(file, _)| file),
             })
         }
     }
+}
+
+/// `--review`: DIR's presets in file-name order, less those FILE already
+/// judges (its lines are "NAME VERDICT").
+fn review_list(file: &std::path::Path, dir: &std::path::Path) -> Result<Vec<Preset>> {
+    let judged: std::collections::HashSet<String> = std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_whitespace().next().map(str::to_owned))
+        .collect();
+    let mut list = fluoddity_core::preset::read_dir(dir)?;
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list.retain(|p| !judged.contains(&p.name));
+    Ok(list)
 }

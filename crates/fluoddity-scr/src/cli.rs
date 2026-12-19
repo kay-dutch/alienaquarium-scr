@@ -196,6 +196,13 @@ pub struct Cli {
     #[arg(long)]
     pub variants: bool,
 
+    /// With --window and --preset-dir: judge DIR's presets one by one,
+    /// each played without end: Space appends "NAME ok" to FILE, Esc "NAME
+    /// drop", and either goes on to the next (q quits; presets already in
+    /// FILE are skipped, so a review resumes).
+    #[arg(long, value_name = "FILE")]
+    pub review: Option<PathBuf>,
+
     /// Also read the presets in DIR (*.json, as written by --search).
     #[arg(long, value_name = "DIR")]
     pub preset_dir: Option<PathBuf>,
