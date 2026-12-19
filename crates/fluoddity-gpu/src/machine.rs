@@ -1,5 +1,5 @@
 //! Whether the machine can spare a smoother frame rate right now (Auto, see
-//! `fluoddity_core::pace`): on battery, in a power-saving mode, hot, or busy
+//! `fluoddity_core::pace`): on battery, in a power-saving mode, warm, or busy
 //! with other work, it cannot, and the frame rate stays light (a screen
 //! saver first). Asked at most every [`EVERY`], the answer cached in
 //! between. After Matrix Dreams' `machine` (the author's own, MIT).
@@ -97,8 +97,10 @@ mod platform {
         if info.isLowPowerModeEnabled() {
             return Some("low power mode");
         }
-        if info.thermalState().0 >= NSProcessInfoThermalState::Serious.0 {
-            return Some("hot");
+        // Ours: warm already counts ("fair", where the fans start; Matrix
+        // Dreams waits for "serious"): the owner heard the fans at 60.
+        if info.thermalState().0 >= NSProcessInfoThermalState::Fair.0 {
+            return Some("warm");
         }
         if on_battery() {
             return Some("on battery");
