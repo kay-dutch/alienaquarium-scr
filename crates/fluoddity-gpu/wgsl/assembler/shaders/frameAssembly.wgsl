@@ -255,7 +255,10 @@ fn fs_main(in: FsQuadVsOut) -> @location(0) vec4f {
         let above = finished_brightness(source_uv - dy);
         let below = finished_brightness(source_uv + dy);
         let level = (left + right + above + below) * 0.25;
-        let rim = clamp(length(vec2f(right - left, below - above)) / (level + 0.02) * 0.8, 0.0, 1.5);
+        // Gated by the level: faint haze (a few percent of full brightness)
+        // has gradients too, and lit up as a lace of rims behind the bodies.
+        let gate = smoothstep(0.04, 0.12, level);
+        let rim = clamp(length(vec2f(right - left, below - above)) / (level + 0.02) * 0.8, 0.0, 1.5) * gate;
         color = color * 0.35 + color * rim * 1.1;
     }
 
