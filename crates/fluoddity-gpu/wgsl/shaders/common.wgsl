@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/shaders/common.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Unchanged.
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/shaders/common.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (cell types).
 // ============================================================================
 // common.wgsl -- shared struct definitions and coordinate math.
 //
@@ -356,13 +356,20 @@ const MIN_VELOCITY: f32 = 5e-5;
 struct WorldData {
     trail: vec4f,  // x: persistence  y: diffusion  z: sqrt_world_size  w: config_count(i)
     // trail filled up, so this is rule 2's "add a whole new vec4" case.
-    bounds: vec4f, // x: boundary_conditions(i)   yzw: reserved
+    // x: boundary_conditions(i)   yzw: reserved upstream; fluoddity-scr:
+    // y: cell types (i, 0 or 1 = one)   z: ridge ratio to enter type 1
+    // w: ratio under which type 1 returns to 0
+    bounds: vec4f,
 }
 
 fn world_trail_persistence(w: WorldData) -> f32 { return w.trail.x; }
 fn world_trail_diffusion(w: WorldData) -> f32   { return w.trail.y; }
 fn world_sqrt_world_size(w: WorldData) -> f32   { return w.trail.z; }
 fn world_config_count(w: WorldData) -> i32      { return bitcast<i32>(w.trail.w); }
+// fluoddity-scr: cell types (`celltypes.rs`).
+fn world_cell_types(w: WorldData) -> i32        { return max(1, bitcast<i32>(w.bounds.y)); }
+fn world_type_enter(w: WorldData) -> f32        { return w.bounds.z; }
+fn world_type_leave(w: WorldData) -> f32        { return w.bounds.w; }
 
 // What happens at the edge of the world -- one of the BC_* modes above. A
 // world property rather than a per-config one: the trail field has to obey the

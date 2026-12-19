@@ -137,6 +137,16 @@ fn desk(cli: &Cli) -> Desk {
 /// The product's name, on the title card.
 pub(crate) const NAME: &str = "Alien Aquarium";
 
+/// The cell types the command line asks for (`--cell-types`), their rules
+/// from `--seed`.
+fn cell_types(cli: &Cli) -> fluoddity_core::celltypes::CellTypes {
+    fluoddity_core::celltypes::CellTypes {
+        types: cli.cell_types,
+        seed: cli.seed,
+        ..fluoddity_core::celltypes::CellTypes::default()
+    }
+}
+
 /// A seed from the clock, for what should differ from run to run.
 pub(crate) fn clock_seed() -> u64 {
     std::time::SystemTime::now()
@@ -383,6 +393,7 @@ fn dump(
         tour: None,
         // `--evolve`: lineages by cohort, from the preset's cohorts or
         // `--lineages` strong mutants.
+        cell_types: cell_types(cli),
         evolve: cli.evolve.then_some(fluoddity_gpu::show::Evolve {
             lineages: cli.lineages,
             generation_seconds: cli.generation,
@@ -738,6 +749,7 @@ fn main() -> Result<()> {
                     texel: cli.texel,
                     headless: false,
                     tour,
+                    cell_types: cell_types(&cli),
                     evolve: evolving.then_some(fluoddity_gpu::show::Evolve {
                         lineages: None,
                         generation_seconds: fluoddity_gpu::show::GENERATION_SECONDS,

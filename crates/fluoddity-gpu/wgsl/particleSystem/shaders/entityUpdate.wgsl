@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/entityUpdate.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (the honeycomb layout).
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/entityUpdate.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (the honeycomb layout, cell types).
 // ============================================================================
 // entityUpdate.wgsl -- the physics. The WGSL translation of
 // `particle_system/shaders/entity_update.glsl` (581 lines).
@@ -661,7 +661,10 @@ fn reset(index: u32, config: ConfigData) {
                                hash(vec2f(cohort_val, pos.y))) * 2.0 - 1.0);
 
     // store to persistent entity buffer
-    entities[index] = make_entity_reset(pos, vel, size, assign_config_index(index));
+    // fluoddity-scr: with cell types a cohort has one slot per type,
+    // cohort-major; a particle starts as type 0.
+    entities[index] = make_entity_reset(pos, vel, size,
+                                        assign_config_index(index) * world_cell_types(u.world));
     // A respawned particle deposits where it landed. Not on frame 0: that is
     // the reset sentinel, the canvas pass is clearing, and it must not be
     // immediately re-dirtied (particle_system.py:259-275).
@@ -826,9 +829,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     //
     // The studio re-assigns on EVERY step, not just this one -- see
     // assign_config_index for why its slot cannot be stored.
-    let config_index = select(e_config_index(e), assign_config_index(index),
+    var config_index = select(e_config_index(e), assign_config_index(index),
                               fc == 0 || CONFIG_PER_COHORT);
-    let slot = clamp(config_index, 0, world_config_count(u.world) - 1);
+    // fluoddity-scr: cell types. The cohort's slots are cohort x types +
+    // type; the type is kept in the stored slot (0 on a reset frame).
+    let cell_types = world_cell_types(u.world);
+    var cell_type = 0;
+    if (cell_types > 1 && CONFIG_PER_COHORT) {
+        if (fc != 0) { cell_type = clamp(e_config_index(e) % cell_types, 0, cell_types - 1); }
+        config_index = config_index * cell_types + cell_type;
+    }
+    var slot = clamp(config_index, 0, world_config_count(u.world) - 1);
     let config = configs[slot];
 
     let sqrt_world_size = world_sqrt_world_size(u.world);
@@ -984,6 +995,25 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let sensor_scaling = sqrt_world_size * 38.855 * cfg_sensor_gain(config);
     ltap *= sensor_scaling;
     rtap *= sensor_scaling;
+
+    // fluoddity-scr: cell types. Where the particle stands against the ring
+    // round it, a sensor length out: a ridge (a wall, a strand: the trail
+    // here `enter` times its ring's or more) makes it type 1, back under
+    // `leave` it returns to type 0. The types share this cohort's physics,
+    // so only the rule changes. Mirrored by `celltypes::next_type`.
+    if (cell_types > 1 && CONFIG_PER_COHORT) {
+        let here = length(get_can(pos, bc, vec2f(0.0), trail_weight).xy);
+        let r = max(sample_dist, 1e-5);
+        let ring = 0.25 * (length(get_can(pos + vec2f(r, 0.0), bc, vec2f(0.0), trail_weight).xy)
+                         + length(get_can(pos - vec2f(r, 0.0), bc, vec2f(0.0), trail_weight).xy)
+                         + length(get_can(pos + vec2f(0.0, r), bc, vec2f(0.0), trail_weight).xy)
+                         + length(get_can(pos - vec2f(0.0, r), bc, vec2f(0.0), trail_weight).xy));
+        let ratio = here / max(ring, 1e-6);
+        if (cell_type == 0 && ratio >= world_type_enter(u.world)) { cell_type = 1; }
+        else if (cell_type == 1 && ratio < world_type_leave(u.world)) { cell_type = 0; }
+        config_index = (config_index / cell_types) * cell_types + cell_type;
+        slot = clamp(config_index, 0, world_config_count(u.world) - 1);
+    }
 
     // Compute entity action.
     let behavior = calculate_entity_behavior(ltap.xy, rtap.xy, orientation, slot, config);

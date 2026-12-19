@@ -3,6 +3,7 @@
 //! (c) 2026 Jesse Gelders) that are pure, as tested functions.
 
 pub mod blur;
+pub mod celltypes;
 pub mod config;
 pub mod desk;
 pub mod display;

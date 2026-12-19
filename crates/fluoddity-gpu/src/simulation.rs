@@ -63,6 +63,8 @@ pub struct Simulation {
     species: Vec<(SimulationConfig, usize)>,
     /// The slots uploaded, before the bake (the display colours by them).
     slots: Vec<SimulationConfig>,
+    /// Ours: cell types (one: upstream's world).
+    cell_types: fluoddity_core::celltypes::CellTypes,
     /// Each slot's cohort within its species, for the bake.
     cohort_of: wgpu::Buffer,
     /// Ours: rebirth of an index range (`respawn.wgsl`), for evolution.
@@ -527,6 +529,7 @@ impl Simulation {
             config: config.clone(),
             species: vec![(config.clone(), 1)],
             slots: slots.clone(),
+            cell_types: fluoddity_core::celltypes::CellTypes::default(),
             cohort_of,
             respawn_pipeline,
             respawn_layout,
@@ -593,9 +596,22 @@ impl Simulation {
     }
 
     /// The slots of the config buffer, before the bake: one per cohort
-    /// (and copy) of each species.
+    /// (and copy) of each species, times the cell types.
     pub fn slots(&self) -> &[SimulationConfig] {
         &self.slots
+    }
+
+    /// Cell types from the next reset (`fluoddity_core::celltypes`); one
+    /// type: upstream's world. Restarts the world.
+    pub fn set_cell_types(&mut self, types: fluoddity_core::celltypes::CellTypes) {
+        self.cell_types = types;
+        self.upload_configs();
+        self.reset();
+    }
+
+    /// The cell types in use.
+    pub fn cell_types(&self) -> fluoddity_core::celltypes::CellTypes {
+        self.cell_types
     }
 
     /// The particles of slot `i`: their index range (a slot's particles are
@@ -835,6 +851,7 @@ impl Simulation {
             settings: self.world,
             sqrt_world_size: self.sqrt_world_size,
             config_count: self.slot_count as i32,
+            cell_types: self.cell_types,
         };
         let mut entity_bytes = vec![0; self.entity_stride as usize * steps as usize];
         let mut canvas_bytes = vec![0; self.canvas_stride as usize * steps as usize];
@@ -878,6 +895,8 @@ impl Simulation {
         let species: Vec<(&SimulationConfig, usize)> =
             self.species.iter().map(|(c, n)| (c, *n)).collect();
         let (slots, cohort_of) = fluoddity_core::slots::world_slots(&species);
+        let (slots, cohort_of) =
+            fluoddity_core::celltypes::expand(&slots, &cohort_of, &self.cell_types);
         let bytes = pack::pack_configs(&slots);
         let mut rebuild = false;
         if bytes.len() as u64 != self.configs.size() {
@@ -911,8 +930,9 @@ impl Simulation {
     /// Write each cohort's home on the honeycomb, for the preset's cohorts
     /// and this world (one entry, unused, under the grid).
     fn upload_homes(&mut self) {
+        // One home per cohort, not per slot: a cohort's cell types share it.
         let comb = fluoddity_core::layout::honeycomb(
-            self.slot_count as usize,
+            (self.slot_count / self.cell_types.count()).max(1) as usize,
             fluoddity_core::sizing::world_half_extent(self.canvas_size).map(|e| e as f32),
         );
         self.fence_radius = comb.spacing / 2.0;

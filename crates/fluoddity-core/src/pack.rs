@@ -169,6 +169,14 @@ pub fn pack_world(world: &WorldConfig) -> [u8; WORLD_DATA_SIZE] {
     l.f(2, world.sqrt_world_size);
     l.i(3, world.config_count);
     l.i(4, world.settings.boundary as i32);
+    // Ours, in `bounds`' reserved lanes: the cell types and their
+    // thresholds (`celltypes.rs`). Zero for one type, so an upstream world
+    // packs as upstream's does.
+    if world.cell_types.count() > 1 {
+        l.i(5, world.cell_types.count() as i32);
+        l.f(6, f64::from(world.cell_types.enter));
+        l.f(7, f64::from(world.cell_types.leave));
+    }
     bytes
 }
 
@@ -213,6 +221,25 @@ pub fn pack_canvas_uniforms(world: &WorldConfig, frame: i32) -> [u8; CANVAS_UNIF
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cell types ride `bounds`' reserved lanes, and only when on.
+    #[test]
+    fn cell_types_in_the_world_record() {
+        let mut world = WorldConfig {
+            settings: crate::preset::find("Orchids").unwrap().saved.world,
+            sqrt_world_size: 1.0,
+            config_count: 4,
+            cell_types: crate::celltypes::CellTypes::default(),
+        };
+        let off = pack_world(&world);
+        assert_eq!(off[20..32], [0; 12]);
+        world.cell_types = crate::celltypes::CellTypes::two(1);
+        let on = pack_world(&world);
+        assert_eq!(on[20..24], 2i32.to_le_bytes());
+        assert_eq!(on[24..28], 1.25f32.to_le_bytes());
+        assert_eq!(on[28..32], 1.05f32.to_le_bytes());
+        assert_eq!(on[..20], off[..20]);
+    }
 
     /// A record read back is the config written (every preset: the f32
     /// rounding the file format already did makes them equal).
@@ -324,6 +351,7 @@ mod tests {
     fn world_record_matches_the_python() {
         let w = &parity()["packing"]["referenceWorld"];
         let world = WorldConfig {
+            cell_types: crate::celltypes::CellTypes::default(),
             settings: WorldSettings {
                 trail_persistence: w["trailPersistence"].as_f64().unwrap(),
                 trail_diffusion: w["trailDiffusion"].as_f64().unwrap(),
@@ -365,6 +393,7 @@ mod tests {
     #[test]
     fn uniform_layouts() {
         let world = WorldConfig {
+            cell_types: crate::celltypes::CellTypes::default(),
             settings: WorldSettings {
                 trail_persistence: 0.9,
                 trail_diffusion: 1.0,

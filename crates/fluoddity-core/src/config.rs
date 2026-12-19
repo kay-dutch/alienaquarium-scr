@@ -142,4 +142,6 @@ pub struct WorldConfig {
     pub sqrt_world_size: f64,
     /// Slots in the config buffer (the shaders clamp slot indices to it).
     pub config_count: i32,
+    /// Ours: cell types (`crate::celltypes`); one type is upstream's world.
+    pub cell_types: crate::celltypes::CellTypes,
 }

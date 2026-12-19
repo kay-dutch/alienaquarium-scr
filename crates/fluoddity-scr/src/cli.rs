@@ -190,6 +190,11 @@ pub struct Cli {
     #[arg(long)]
     pub no_subtitles: bool,
 
+    /// Cell types per cohort (1 = off, 2 = multicellular: particles on a
+    /// ridge of their body switch to a related rule).
+    #[arg(long, default_value_t = 1, value_name = "N")]
+    pub cell_types: u32,
+
     /// With --dump: evolve the world (lineages by cohort): a generation
     /// every --generation seconds; a frame is saved at each birth.
     #[arg(long)]

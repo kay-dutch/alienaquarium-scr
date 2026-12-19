@@ -70,6 +70,9 @@ pub struct ShowOptions {
     pub tour: Option<u64>,
     /// Every world evolves (lineages by cohort), so.
     pub evolve: Option<Evolve>,
+    /// Cell types (multicellular bodies); one type: upstream's worlds.
+    /// Evolution is off with more than one (it takes a slot for a lineage).
+    pub cell_types: fluoddity_core::celltypes::CellTypes,
 }
 
 /// How worlds evolve (`fluoddity_core::evolution`).
@@ -140,6 +143,7 @@ impl ShowOptions {
             headless: false,
             tour,
             evolve,
+            cell_types: fluoddity_core::celltypes::CellTypes::default(),
         }
     }
 }
@@ -299,6 +303,9 @@ impl Show {
             desk.entities,
         );
         simulation.set_layout(self.options.layout);
+        if self.options.cell_types.count() > 1 {
+            simulation.set_cell_types(self.options.cell_types);
+        }
         if !self.options.with.is_empty() || preset.saved.configs.len() > 1 {
             simulation.set_species(&self.species(&preset), preset.saved.world);
         }
@@ -330,6 +337,9 @@ impl Show {
         let Some(evolve) = self.options.evolve else {
             return;
         };
+        if self.options.cell_types.count() > 1 {
+            return;
+        }
         if let (Some(n), Some(simulation)) = (evolve.lineages, &mut self.simulation) {
             let lead = self.options.presets[self.preset].clone();
             let mut rng = Rng::new(evolve.seed ^ self.worlds);
