@@ -2,9 +2,17 @@
 //! a second apart, score every slot (`fluoddity_core::evolution`), and if
 //! a lineage must die, breed it from the best's baked rule and respawn
 //! its particles beside the parent's body.
+//!
+//! Nothing here stalls a frame unless asked to: the samples are copied to
+//! a mappable buffer and read when the GPU has them (headless runs wait,
+//! for reproducible results), and the slots' baked rules are read once,
+//! when the evolver starts, then kept on the host as children are written.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::Result;
-use fluoddity_core::config::Boundary;
+use fluoddity_core::config::{Boundary, SimulationConfig};
 use fluoddity_core::desk::Desk;
 use fluoddity_core::evolution::{self, Grid, Policy, Verdict};
 use fluoddity_core::search::Rng;
@@ -20,10 +28,15 @@ const TRACK_SECONDS: f64 = 0.5;
 /// churned).
 const GRACE: u64 = 2;
 
+/// A mapping's state, set by its callback.
+const PENDING: u8 = 0;
+const MAPPED: u8 = 1;
+const FAILED: u8 = 2;
+
 /// A birth: what happened at one generation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Birth {
-    /// Generations so far, this one included.
+    /// Births so far, this one included.
     pub generation: u64,
     /// The slot that died.
     pub dead: usize,
@@ -33,6 +46,74 @@ pub struct Birth {
     pub founder: usize,
     /// The dead slot's score, and the parent's.
     pub scores: (f32, f32),
+}
+
+/// The particles' positions, read back without stalling: a copy of the
+/// entity buffer mapped in the background.
+#[derive(Debug)]
+struct Sample {
+    staging: wgpu::Buffer,
+    state: Arc<AtomicU8>,
+}
+
+impl Sample {
+    /// Copy the particles as they are after what is queued, and map the
+    /// copy.
+    fn request(gpu: &Gpu, simulation: &Simulation) -> Sample {
+        let size = simulation.entities().size();
+        let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("evolution sample"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(simulation.entities(), 0, &staging, 0, size);
+        gpu.queue.submit([encoder.finish()]);
+        let state = Arc::new(AtomicU8::new(PENDING));
+        let flag = Arc::clone(&state);
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            flag.store(if r.is_ok() { MAPPED } else { FAILED }, Ordering::Release);
+        });
+        Sample { staging, state }
+    }
+
+    /// The positions once mapped (`wait`: block until then); none while
+    /// still copying.
+    fn poll(&self, gpu: &Gpu, wait: bool) -> Result<Option<Vec<[f32; 2]>>> {
+        let poll = if wait {
+            wgpu::PollType::wait_indefinitely()
+        } else {
+            wgpu::PollType::Poll
+        };
+        gpu.device
+            .poll(poll)
+            .map_err(|e| anyhow::anyhow!("polling the GPU: {e}"))?;
+        match self.state.load(Ordering::Acquire) {
+            PENDING => Ok(None),
+            FAILED => Err(anyhow::anyhow!("mapping an evolution sample failed")),
+            _ => {
+                let positions = {
+                    let data = self
+                        .staging
+                        .slice(..)
+                        .get_mapped_range()
+                        .map_err(|e| anyhow::anyhow!("reading a sample: {e}"))?;
+                    data.as_chunks::<{ fluoddity_core::pack::ENTITY_SIZE }>()
+                        .0
+                        .iter()
+                        .map(|e| {
+                            let f =
+                                |i: usize| f32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]);
+                            [f(0), f(4)]
+                        })
+                        .collect()
+                };
+                self.staging.unmap();
+                Ok(Some(positions))
+            }
+        }
+    }
 }
 
 /// Evolution over one world.
@@ -45,8 +126,13 @@ pub struct Evolver {
     track: u32,
     /// Frames into the generation.
     frame: u32,
-    /// The first sample, waiting for the second.
-    first: Option<Vec<[f32; 2]>>,
+    /// The two samples of this generation, requested, then read.
+    first: Option<Sample>,
+    second: Option<Sample>,
+    first_read: Option<Vec<[f32; 2]>>,
+    /// The slots as the GPU holds them (baked rules), kept as children
+    /// are written.
+    configs: Vec<SimulationConfig>,
     /// Each slot's founder.
     founders: Vec<usize>,
     /// The scoring round each slot was last born at (none: an original).
@@ -61,7 +147,9 @@ pub struct Evolver {
 
 impl Evolver {
     /// Evolution of `simulation`'s world over `desk`, a generation every
-    /// `generation_seconds` at `fps`, seeded by `seed`.
+    /// `generation_seconds` at `fps`, seeded by `seed`. Reads the slots'
+    /// baked rules back once (waits for the GPU); call it after the
+    /// world's first frame, when the bake has run.
     pub fn new(
         simulation: &Simulation,
         desk: &Desk,
@@ -69,10 +157,11 @@ impl Evolver {
         generation_seconds: f64,
         fps: u32,
         seed: u64,
-    ) -> Evolver {
+    ) -> Result<Evolver> {
         let fps = f64::from(fps.max(1));
-        let slots = simulation.slots().len();
-        Evolver {
+        let configs = simulation.read_configs()?;
+        let slots = configs.len();
+        Ok(Evolver {
             policy,
             grid: Grid {
                 cells: [
@@ -86,13 +175,16 @@ impl Evolver {
             track: (TRACK_SECONDS * fps).round().max(1.0) as u32,
             frame: 0,
             first: None,
+            second: None,
+            first_read: None,
+            configs,
             founders: (0..slots).collect(),
             born: vec![None; slots],
             rounds: 0,
             generation: 0,
             rng: Rng::new(seed),
             verdicts: Vec::new(),
-        }
+        })
     }
 
     /// Each slot's founder.
@@ -100,64 +192,104 @@ impl Evolver {
         &self.founders
     }
 
-    /// One displayed frame has passed: take a sample when it is time, and
-    /// at the generation's end score, select and, if a lineage dies,
-    /// breed and respawn it (before the next frame). Returns the birth.
-    pub fn frame(&mut self, gpu: &Gpu, simulation: &mut Simulation) -> Result<Option<Birth>> {
+    /// Births so far.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// One displayed frame has passed (after its work was submitted): ask
+    /// for a sample when it is time, read the samples as they come in
+    /// (`wait`: block for them, headless), and once both are in score,
+    /// select and, if a lineage dies, breed and respawn it. Returns the
+    /// birth.
+    pub fn frame(
+        &mut self,
+        gpu: &Gpu,
+        simulation: &mut Simulation,
+        wait: bool,
+    ) -> Result<Option<Birth>> {
         self.frame += 1;
         if self.frame + self.track == self.period {
-            self.first = Some(simulation.read_positions()?);
+            self.first = Some(Sample::request(gpu, simulation));
+        } else if self.frame == self.period {
+            self.second = Some(Sample::request(gpu, simulation));
+            self.frame = 0;
+        }
+        if self.first_read.is_none()
+            && let Some(sample) = &self.first
+            && let Some(positions) = sample.poll(gpu, wait)?
+        {
+            self.first_read = Some(positions);
+            self.first = None;
+        }
+        if self.first_read.is_none() {
             return Ok(None);
         }
-        if self.frame < self.period {
-            return Ok(None);
-        }
-        self.frame = 0;
-        let Some(first) = self.first.take() else {
+        let Some(sample) = &self.second else {
             return Ok(None);
         };
-        let second = simulation.read_positions()?;
-        let dt = TRACK_SECONDS as f32;
-        let n = simulation.slots().len();
+        let Some(second) = sample.poll(gpu, wait)? else {
+            return Ok(None);
+        };
+        self.second = None;
+        let first = self.first_read.take().unwrap_or_default();
+        self.judge(gpu, simulation, &first, &second)
+    }
+
+    /// Score both samples, select, and breed and respawn a child if one is
+    /// due.
+    fn judge(
+        &mut self,
+        gpu: &Gpu,
+        simulation: &mut Simulation,
+        first: &[[f32; 2]],
+        second: &[[f32; 2]],
+    ) -> Result<Option<Birth>> {
+        let n = self.configs.len().min(simulation.slots().len());
+        if first.len() != second.len() || n < 2 {
+            return Ok(None);
+        }
         self.verdicts = (0..n)
             .map(|i| {
                 let r = simulation.slot_range(i);
-                let (s, e) = (r.start as usize, r.end as usize);
-                evolution::score(&first[s..e], &second[s..e], dt, &self.grid)
+                let (s, e) = (r.start as usize, (r.end as usize).min(first.len()));
+                evolution::score(
+                    &first[s..e],
+                    &second[s..e],
+                    TRACK_SECONDS as f32,
+                    &self.grid,
+                )
             })
             .collect();
-        if self.founders.len() != n {
-            self.founders = (0..n).collect();
-            self.born = vec![None; n];
-        }
         self.rounds += 1;
         let protected: Vec<bool> = self
             .born
             .iter()
+            .take(n)
             .map(|b| b.is_some_and(|b| self.rounds < b + GRACE))
             .collect();
-        let Some(replacement) =
-            evolution::select(&self.verdicts, &self.founders, &protected, &self.policy)
-        else {
+        let Some(replacement) = evolution::select(
+            &self.verdicts,
+            &self.founders[..n],
+            &protected,
+            &self.policy,
+        ) else {
             tracing::debug!(
                 best = format_args!(
                     "{:.2}",
                     self.verdicts.iter().map(|v| v.score).fold(0.0, f32::max)
                 ),
-                worst = format_args!(
-                    "{:.2}",
-                    self.verdicts.iter().map(|v| v.score).fold(1.0, f32::min)
-                ),
                 "generation: the world lives"
             );
             return Ok(None);
         };
-        let baked = simulation.read_configs()?;
-        let Some(parent) = baked.get(replacement.parent) else {
-            return Ok(None);
-        };
-        let child = evolution::child(parent, &self.policy, &mut self.rng);
+        let child = evolution::child(
+            &self.configs[replacement.parent],
+            &self.policy,
+            &mut self.rng,
+        );
         simulation.set_slot(replacement.dead, &child);
+        self.configs[replacement.dead] = child;
         let verdict = self.verdicts[replacement.parent];
         let centre = verdict.centre.unwrap_or([0.0, 0.0]);
         let radius = verdict.radius.max(0.03) * 1.5;

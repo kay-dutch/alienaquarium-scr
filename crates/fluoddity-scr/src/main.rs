@@ -381,6 +381,13 @@ fn dump(
         texel: cli.texel,
         headless: true,
         tour: None,
+        // `--evolve`: lineages by cohort, from the preset's cohorts or
+        // `--lineages` strong mutants.
+        evolve: cli.evolve.then_some(fluoddity_gpu::show::Evolve {
+            lineages: cli.lineages,
+            generation_seconds: cli.generation,
+            seed: cli.seed,
+        }),
     });
     // The main screen is the one at the desktop's origin, as on a real
     // desk (large bodies are centred on it, captions show there).
@@ -391,37 +398,6 @@ fn dump(
         .unwrap_or(0);
     show.build(&gpu, desk, reference);
 
-    // `--evolve`: lineages by cohort over this world, from the preset's
-    // cohorts or `--lineages` fresh ones.
-    let mut evolver = cli
-        .evolve
-        .then(|| -> Result<_> {
-            let lead = show.current().clone();
-            let desk = show.desk().cloned().context("no desk")?;
-            let simulation = show.simulation_mut().context("no world")?;
-            let mut rng = fluoddity_core::search::Rng::new(cli.seed);
-            if let Some(n) = cli.lineages {
-                let species =
-                    fluoddity_core::evolution::primordial(&lead.saved.configs[0], n, &mut rng);
-                simulation.set_species(&species, lead.saved.world);
-            }
-            let policy = fluoddity_core::evolution::Policy::default();
-            tracing::info!(
-                slots = simulation.slots().len(),
-                generation_s = cli.generation,
-                ?policy,
-                "evolving"
-            );
-            Ok(fluoddity_gpu::evolve::Evolver::new(
-                simulation,
-                &desk,
-                policy,
-                cli.generation,
-                fps,
-                cli.seed,
-            ))
-        })
-        .transpose()?;
     let stem = path.with_extension("");
 
     let started = Instant::now();
@@ -435,12 +411,10 @@ fn dump(
                 index,
             })
             .collect();
-        show.frame(&gpu, &mut list, reference, 1.0 / f64::from(fps));
+        let birth = show.frame(&gpu, &mut list, reference, 1.0 / f64::from(fps));
         drop(list);
         wait(&gpu)?;
-        if let (Some(evolver), Some(simulation)) = (&mut evolver, show.simulation_mut())
-            && let Some(birth) = evolver.frame(&gpu, simulation)?
-        {
+        if let Some(birth) = birth {
             // The world as it was at the birth, from the first screen.
             let (display, target, _) = &outputs[0];
             let rgba = target.read(&gpu)?;
@@ -701,6 +675,10 @@ fn main() -> Result<()> {
             // without end), else the settings' `play` (a collection,
             // shuffled, or one preset).
             let interval = secs(cli.interval.unwrap_or(f64::from(settings.interval) * 60.0));
+            // `play = "evolution"`: every world evolves.
+            let evolving = cli.only.is_none()
+                && cli.preset.is_none()
+                && Play::parse(&settings.play, &presets) == Play::Evolution;
             let (presets, index, interval, tour) = match (&cli.only, &cli.preset) {
                 (Some(names), _) => {
                     let chosen = names
@@ -760,6 +738,11 @@ fn main() -> Result<()> {
                     texel: cli.texel,
                     headless: false,
                     tour,
+                    evolve: evolving.then_some(fluoddity_gpu::show::Evolve {
+                        lineages: None,
+                        generation_seconds: fluoddity_gpu::show::GENERATION_SECONDS,
+                        seed: clock_seed(),
+                    }),
                 },
                 view: view_mode(&cli),
                 exit_after: cli.exit_after(),

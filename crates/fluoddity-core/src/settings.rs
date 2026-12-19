@@ -53,6 +53,19 @@ pub enum LookChoice {
     Membranes,
 }
 
+/// Lineages a world needs to evolve (`Play::Evolution`).
+pub const EVOLUTION_LINEAGES: usize = 8;
+
+/// The lineages of `preset`'s world: its cohorts, all species counted.
+fn lineages(preset: &Preset) -> usize {
+    preset
+        .saved
+        .configs
+        .iter()
+        .map(crate::slots::cohort_slot_count)
+        .sum()
+}
+
 /// What plays, as the `play` setting names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Play {
@@ -61,6 +74,9 @@ pub enum Play {
     Best,
     /// The showcase: the best as a quick tour, 10-12 seconds each.
     Showcase,
+    /// The best's zoos (eight lineages or more), each evolving for its
+    /// slot.
+    Evolution,
     /// The big single organisms, shuffled.
     Giants,
     /// The creature finder's finds, shuffled.
@@ -78,6 +94,7 @@ impl Play {
         match play.to_ascii_lowercase().as_str() {
             "best" | "" => Play::Best,
             "showcase" => Play::Showcase,
+            "evolution" => Play::Evolution,
             "giants" => Play::Giants,
             "finds" => Play::Finds,
             "all" => Play::All,
@@ -93,6 +110,7 @@ impl Play {
         match self {
             Play::Best => "best",
             Play::Showcase => "showcase",
+            Play::Evolution => "evolution",
             Play::Giants => "giants",
             Play::Finds => "finds",
             Play::All => "all",
@@ -110,6 +128,10 @@ impl Play {
         };
         match self {
             Play::Best | Play::Showcase => crate::showcase::pool(presets),
+            Play::Evolution => crate::showcase::pool(presets)
+                .into_iter()
+                .filter(|&i| lineages(&presets[i]) >= EVOLUTION_LINEAGES)
+                .collect(),
             Play::Giants => named(crate::showcase::GIANTS),
             Play::Finds => (0..presets.len())
                 .filter(|&i| presets[i].category == "Found")
@@ -304,8 +326,8 @@ impl Settings {
         let body = toml::to_string_pretty(self)?;
         Ok(format!(
             "# Alien Aquarium settings. Keys:\n\
-             #   play       \"best\", \"showcase\" (a quick tour), \"giants\", \"finds\",\n\
-             #              \"all\", or a world's name\n\
+             #   play       \"best\", \"showcase\" (a quick tour), \"evolution\", \"giants\",\n\
+             #              \"finds\", \"all\", or a world's name\n\
              #   interval   minutes each world plays: 1, 2, 3, 5 or 10 (giants twice)\n\
              #   palette    \"animal\", \"random\" or \"rainbow\"\n\
              #   framing    \"rising\", \"falling\", \"thirds\" or \"off\"\n\
@@ -428,5 +450,18 @@ mod tests {
         assert_eq!(Play::All.pool(&presets).len(), presets.len());
         assert_eq!(Play::One("Orchids".into()).pool(&presets).len(), 1);
         assert_eq!(Play::parse(Play::Giants.name(), &presets), Play::Giants);
+        assert_eq!(Play::parse("evolution", &presets), Play::Evolution);
+        let evolving = Play::Evolution.pool(&presets);
+        assert!(evolving.len() >= 10, "{}", evolving.len());
+        assert!(
+            evolving
+                .iter()
+                .all(|&i| lineages(&presets[i]) >= EVOLUTION_LINEAGES)
+        );
+        assert!(
+            evolving
+                .iter()
+                .all(|i| Play::Best.pool(&presets).contains(i))
+        );
     }
 }

@@ -19,12 +19,15 @@ use std::time::Duration;
 use fluoddity_core::config::{Boundary, SimulationConfig};
 use fluoddity_core::desk::Desk;
 use fluoddity_core::display::{Look, View};
+use fluoddity_core::evolution::Policy;
 use fluoddity_core::framing::Mood;
 use fluoddity_core::layout::Layout;
 use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
+use fluoddity_core::search::Rng;
 use fluoddity_core::subtitles::{self, Caption, Timeline};
 
+use crate::evolve::{Birth, Evolver};
 use crate::frame::{Screen, frame};
 use crate::framing::Framing;
 use crate::{Display, Gpu, Simulation};
@@ -65,7 +68,24 @@ pub struct ShowOptions {
     /// A quick tour (the showcase): each world [`TOUR_SECONDS`], drawn
     /// from this seed, instead of the interval.
     pub tour: Option<u64>,
+    /// Every world evolves (lineages by cohort), so.
+    pub evolve: Option<Evolve>,
 }
+
+/// How worlds evolve (`fluoddity_core::evolution`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Evolve {
+    /// Start from this many lineages, the preset's rule strongly mutated,
+    /// instead of the preset's own cohorts.
+    pub lineages: Option<usize>,
+    /// Seconds per generation.
+    pub generation_seconds: f64,
+    /// Children's mutations are drawn from this.
+    pub seed: u64,
+}
+
+/// Seconds per generation in the show.
+pub const GENERATION_SECONDS: f64 = 20.0;
 
 /// How long each world plays in the tour, at least and at most (the
 /// owner: 5-7 seconds, then "10 or 12 seconds").
@@ -95,6 +115,11 @@ impl ShowOptions {
             ),
         };
         let tour = (play == Play::Showcase).then_some(seed);
+        let evolve = (play == Play::Evolution).then_some(Evolve {
+            lineages: None,
+            generation_seconds: GENERATION_SECONDS,
+            seed,
+        });
         ShowOptions {
             presets: order.iter().map(|&i| presets[i].clone()).collect(),
             preset: 0,
@@ -114,6 +139,7 @@ impl ShowOptions {
             texel: 2.0,
             headless: false,
             tour,
+            evolve,
         }
     }
 }
@@ -165,6 +191,10 @@ pub struct Show {
     last_look: Look,
     /// Worlds played so far (the tour's slots are drawn by it).
     worlds: u64,
+    /// The world's evolution, once its rules are baked; `evolve_due`: start
+    /// it after the next frame.
+    evolver: Option<Evolver>,
+    evolve_due: bool,
     palette: Option<Palette>,
     palettes: u64,
     captions: Timeline,
@@ -199,6 +229,8 @@ impl Show {
             slot_start: 0.0,
             first_world: true,
             worlds: 0,
+            evolver: None,
+            evolve_due: false,
             queued: None,
             closing: None,
             turn_start: None,
@@ -277,6 +309,25 @@ impl Show {
         self.simulation = Some(simulation);
         self.slot_start = self.time;
         self.turn_start = None;
+        self.begin_evolution();
+    }
+
+    /// A new world evolves, when the show evolves: from `lineages` strong
+    /// mutants of the lead's rule, if asked; the evolver itself starts
+    /// after the world's first frame (it reads the baked rules).
+    fn begin_evolution(&mut self) {
+        self.evolver = None;
+        let Some(evolve) = self.options.evolve else {
+            return;
+        };
+        if let (Some(n), Some(simulation)) = (evolve.lineages, &mut self.simulation) {
+            let lead = self.options.presets[self.preset].clone();
+            let mut rng = Rng::new(evolve.seed ^ self.worlds);
+            let species =
+                fluoddity_core::evolution::primordial(&lead.saved.configs[0], n, &mut rng);
+            simulation.set_species(&species, lead.saved.world);
+        }
+        self.evolve_due = true;
     }
 
     /// Forget the world (its device is gone): the next frame waits for
@@ -285,6 +336,7 @@ impl Show {
         self.simulation = None;
         self.framing = None;
         self.desk = None;
+        self.evolver = None;
     }
 
     /// Play preset `index` (wrapping) from its start, now.
@@ -302,6 +354,7 @@ impl Show {
             framing.reset(preset.saved.world.boundary == Boundary::Wrap);
         }
         self.worlds += 1;
+        self.begin_evolution();
         if self.options.title.is_some() {
             // Over the old world's name; in the tour, gone before the
             // next world comes.
@@ -401,7 +454,13 @@ impl Show {
     /// last frame kept, to turn away), the first world's fade, the page
     /// turn, the captions, the framing, one step of the world, and every
     /// screen drawn. Submitted; the host presents.
-    pub fn frame(&mut self, gpu: &Gpu, outputs: &mut [Output<'_>], reference: usize, dt: f64) {
+    pub fn frame(
+        &mut self,
+        gpu: &Gpu,
+        outputs: &mut [Output<'_>],
+        reference: usize,
+        dt: f64,
+    ) -> Option<Birth> {
         self.time += dt.max(0.0);
         let many = self.options.presets.len() > 1;
         let due = many
@@ -479,7 +538,7 @@ impl Show {
             .collect();
         let steps = self.options.steps;
         let Some(simulation) = &mut self.simulation else {
-            return;
+            return None;
         };
         let mut screens: Vec<Screen<'_>> = outputs
             .iter_mut()
@@ -508,6 +567,44 @@ impl Show {
                 seconds = format_args!("{:.1}", self.time),
                 "running"
             );
+        }
+        self.evolve(gpu)
+    }
+
+    /// Evolution's part of a frame: start the evolver once the world's
+    /// rules are baked (after its first frame), then let it judge.
+    fn evolve(&mut self, gpu: &Gpu) -> Option<Birth> {
+        let (Some(evolve), Some(simulation), Some(desk)) =
+            (self.options.evolve, &mut self.simulation, &self.desk)
+        else {
+            return None;
+        };
+        if self.evolve_due {
+            self.evolve_due = false;
+            match Evolver::new(
+                simulation,
+                desk,
+                Policy::default(),
+                evolve.generation_seconds,
+                self.options.fps,
+                evolve.seed ^ self.worlds,
+            ) {
+                Ok(evolver) => {
+                    tracing::info!(slots = simulation.slots().len(), "evolving");
+                    self.evolver = Some(evolver);
+                }
+                Err(e) => tracing::warn!(error = %e, "evolution"),
+            }
+            return None;
+        }
+        let evolver = self.evolver.as_mut()?;
+        match evolver.frame(gpu, simulation, self.options.headless) {
+            Ok(birth) => birth,
+            Err(e) => {
+                tracing::warn!(error = %e, "evolution");
+                self.evolver = None;
+                None
+            }
         }
     }
 }
