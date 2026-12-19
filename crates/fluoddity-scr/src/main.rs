@@ -131,7 +131,7 @@ fn desk(cli: &Cli) -> Desk {
             f64::from(cli.size.1),
         )],
     };
-    Desk::new(screens, cli.texel)
+    Desk::new(screens, cli.tool_texel())
 }
 
 /// The product's name, on the title card.
@@ -218,7 +218,7 @@ fn survey_options<'a>(
     survey::Options {
         desk,
         pixels,
-        steps: cli.steps,
+        steps: cli.tool_steps(),
         layout: cli.layout.into(),
         fps: cli.fps.unwrap_or(30),
         at,
@@ -381,7 +381,7 @@ fn dump(
         entities = desk.entities,
         screens = desk.screens.len(),
         frames,
-        steps = cli.steps,
+        steps = cli.tool_steps(),
         "dump"
     );
 
@@ -412,10 +412,10 @@ fn dump(
             membranes: settings.look == fluoddity_core::settings::LookChoice::Membranes,
             ..cli.look()
         },
-        steps: cli.steps,
+        steps: cli.tool_steps(),
         layout: cli.layout.into(),
         fps,
-        texel: cli.texel,
+        texel: cli.tool_texel(),
         headless: true,
         tour: None,
         // `--evolve`: lineages by cohort, from the preset's cohorts or
@@ -551,7 +551,7 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
                 &mut simulation,
                 &mut screens,
                 &look,
-                cli.steps,
+                cli.tool_steps(),
             );
             submitted.push_back(gpu.queue.submit([encoder.finish()]));
             if submitted.len() > IN_FLIGHT
@@ -587,7 +587,7 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
         height = size[1],
         canvas = ?desk.canvas,
         entities = desk.entities,
-        steps = cli.steps,
+        steps = cli.tool_steps(),
         blur = look.motion_blur_samples,
         bloom = look.bloom,
         frames,
@@ -770,10 +770,12 @@ fn main() -> Result<()> {
                         membranes: settings.look == fluoddity_core::settings::LookChoice::Membranes,
                         ..cli.look()
                     },
-                    steps: cli.steps,
+                    steps: cli
+                        .steps
+                        .unwrap_or_else(|| settings.steps_per_frame(settings.fps)),
                     layout: cli.layout.into(),
                     fps: settings.fps,
-                    texel: cli.texel,
+                    texel: cli.texel.unwrap_or_else(|| settings.points_per_texel()),
                     headless: false,
                     tour,
                     cell_types: cell_types(&cli),

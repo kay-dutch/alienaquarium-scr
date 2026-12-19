@@ -31,6 +31,7 @@ use anyhow::{Context, Result};
 use fluoddity_core::desk::{Desk, Rect};
 use fluoddity_core::settings::{
     FPS_CHOICES, FramingChoice, INTERVAL_CHOICES, LookChoice, PaletteChoice, Play, Settings,
+    SizeChoice, SpeedChoice,
 };
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
 use fluoddity_gpu::show::{Output, Show, ShowOptions};
@@ -1318,6 +1319,20 @@ const LOOKS: [(&str, LookChoice); 2] = [
     ("Membranes", LookChoice::Membranes),
 ];
 
+/// The Speed popup's titles, in its order.
+const SPEEDS: [(&str, SpeedChoice); 3] = [
+    ("Calm", SpeedChoice::Calm),
+    ("Normal", SpeedChoice::Normal),
+    ("Lively", SpeedChoice::Lively),
+];
+
+/// The Creature size popup's titles, in its order.
+const SIZES: [(&str, SizeChoice); 3] = [
+    ("Large", SizeChoice::Large),
+    ("Normal", SizeChoice::Normal),
+    ("Fine", SizeChoice::Fine),
+];
+
 /// The controls of the settings sheet.
 struct SheetIvars {
     window: Retained<NSWindow>,
@@ -1329,6 +1344,8 @@ struct SheetIvars {
     palette: Retained<NSPopUpButton>,
     framing: Retained<NSPopUpButton>,
     look: Retained<NSPopUpButton>,
+    speed: Retained<NSPopUpButton>,
+    size: Retained<NSPopUpButton>,
     fps: Retained<NSPopUpButton>,
     subtitles: Retained<NSButton>,
     /// One per screen, left to right. They tick and untick freely, in any
@@ -1409,7 +1426,7 @@ impl SettingsSheet {
     fn new(settings: Settings, mtm: MainThreadMarker) -> Retained<Self> {
         let all = screens_left_to_right(mtm);
         let screen_rows = all.len().max(1).div_ceil(4);
-        let (w, h) = (440.0, 440.0 + 24.0 * (screen_rows - 1) as f64);
+        let (w, h) = (440.0, 520.0 + 24.0 * (screen_rows - 1) as f64);
         // SAFETY: a plain titled panel; the style and backing values are
         // ordinary constants.
         let window = unsafe {
@@ -1573,6 +1590,28 @@ impl SettingsSheet {
         );
 
         y -= 40.0;
+        label("Speed", 20.0, y + 3.0, 140.0);
+        let speed = with_items(
+            popup(160.0, y, 260.0),
+            &SPEEDS.map(|(t, _)| t),
+            SPEEDS
+                .iter()
+                .position(|(_, v)| *v == settings.speed)
+                .unwrap_or(1),
+        );
+
+        y -= 40.0;
+        label("Creature size", 20.0, y + 3.0, 140.0);
+        let size = with_items(
+            popup(160.0, y, 260.0),
+            &SIZES.map(|(t, _)| t),
+            SIZES
+                .iter()
+                .position(|(_, v)| *v == settings.size)
+                .unwrap_or(1),
+        );
+
+        y -= 40.0;
         label("Frame rate", 20.0, y + 3.0, 140.0);
         let fps_items: Vec<String> = FPS_CHOICES.iter().map(|f| format!("{f} fps")).collect();
         let fps_refs: Vec<&str> = fps_items.iter().map(String::as_str).collect();
@@ -1627,6 +1666,8 @@ impl SettingsSheet {
             palette,
             framing,
             look,
+            speed,
+            size,
             fps,
             subtitles,
             screens,
@@ -1702,6 +1743,10 @@ impl SettingsSheet {
                 .get(index(&iv.framing))
                 .map_or(saved.framing, |(_, f)| *f),
             look: LOOKS.get(index(&iv.look)).map_or(saved.look, |(_, l)| *l),
+            speed: SPEEDS
+                .get(index(&iv.speed))
+                .map_or(saved.speed, |(_, v)| *v),
+            size: SIZES.get(index(&iv.size)).map_or(saved.size, |(_, v)| *v),
             fps: FPS_CHOICES
                 .get(index(&iv.fps))
                 .copied()

@@ -43,6 +43,54 @@ pub enum FramingChoice {
     Off,
 }
 
+/// How fast the worlds live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpeedChoice {
+    /// 200 physics steps a second.
+    Calm,
+    /// 300 (upstream's pace: 5 steps a frame at about 60 frames).
+    Normal,
+    /// 450.
+    Lively,
+}
+
+impl SpeedChoice {
+    /// Physics steps a second.
+    pub fn steps_per_second(self) -> u32 {
+        match self {
+            SpeedChoice::Calm => 200,
+            SpeedChoice::Normal => 300,
+            SpeedChoice::Lively => 450,
+        }
+    }
+}
+
+/// How big the creatures show: the simulation's resolution, in screen
+/// points per texel (the particle count follows, at upstream's density, so
+/// a finer world has more and smaller creatures and costs more).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SizeChoice {
+    /// 3 points a texel.
+    Large,
+    /// 2.
+    Normal,
+    /// 1.5.
+    Fine,
+}
+
+impl SizeChoice {
+    /// Screen points per simulation texel.
+    pub fn points_per_texel(self) -> f64 {
+        match self {
+            SizeChoice::Large => 3.0,
+            SizeChoice::Normal => 2.0,
+            SizeChoice::Fine => 1.5,
+        }
+    }
+}
+
 /// How the creatures are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -159,6 +207,11 @@ pub struct Settings {
     pub framing: FramingChoice,
     /// How the creatures are drawn.
     pub look: LookChoice,
+    /// How fast the worlds live (physics steps a second, whatever the
+    /// frame rate).
+    pub speed: SpeedChoice,
+    /// How big the creatures show.
+    pub size: SizeChoice,
     /// Captions: the name at the start, each world's as it begins.
     pub subtitles: bool,
     /// Frames a second: 15, 30 or 60.
@@ -178,6 +231,8 @@ impl Default for Settings {
             palette: PaletteChoice::Random,
             framing: FramingChoice::Rising,
             look: LookChoice::Glow,
+            speed: SpeedChoice::Normal,
+            size: SizeChoice::Normal,
             subtitles: true,
             fps: 30,
             monitors: Vec::new(),
@@ -304,6 +359,20 @@ impl Settings {
         }
     }
 
+    /// Physics steps a displayed frame at `fps`: the speed's steps a
+    /// second, so the worlds live at the same pace whatever the frame rate
+    /// (steps a frame, it doubled at 60 frames).
+    pub fn steps_per_frame(&self, fps: u32) -> u32 {
+        (f64::from(self.speed.steps_per_second()) / f64::from(fps.max(1)))
+            .round()
+            .max(1.0) as u32
+    }
+
+    /// Screen points per simulation texel.
+    pub fn points_per_texel(&self) -> f64 {
+        self.size.points_per_texel()
+    }
+
     /// The framing's mood, none for no framing.
     pub fn mood(&self) -> Option<crate::framing::Mood> {
         match self.framing {
@@ -332,6 +401,8 @@ impl Settings {
              #   palette    \"animal\", \"random\" or \"rainbow\"\n\
              #   framing    \"rising\", \"falling\", \"thirds\" or \"off\"\n\
              #   look       \"glow\" or \"membranes\"\n\
+             #   speed      \"calm\", \"normal\" or \"lively\"\n\
+             #   size       creature size: \"large\", \"normal\" or \"fine\"\n\
              #   subtitles  true or false\n\
              #   fps        15, 30 or 60\n\
              #   monitors   [true, false, ...] per screen left to right (missing = on)\n\n{body}"
@@ -377,8 +448,14 @@ mod tests {
         // (2026-12-19).
         assert_eq!(d.palette, PaletteChoice::Random);
         assert_eq!(d.framing, FramingChoice::Rising);
-        // Glow until the owner has watched the membranes on screen.
+        // Glow (the owner, 2026-12-19).
         assert_eq!(d.look, LookChoice::Glow);
+        // Today's pace and resolution: 10 steps a frame at 30 frames, 2
+        // points a texel.
+        assert_eq!(d.speed, SpeedChoice::Normal);
+        assert_eq!(d.size, SizeChoice::Normal);
+        assert_eq!(d.steps_per_frame(30), 10);
+        assert_eq!(d.points_per_texel(), 2.0);
         assert!(d.subtitles);
         assert_eq!(d.fps, 30);
         assert!(d.monitors.is_empty());
@@ -391,6 +468,8 @@ mod tests {
             palette: PaletteChoice::Rainbow,
             framing: FramingChoice::Off,
             look: LookChoice::Membranes,
+            speed: SpeedChoice::Lively,
+            size: SizeChoice::Fine,
             subtitles: false,
             fps: 60,
             monitors: vec![true, false, true],
@@ -418,6 +497,22 @@ mod tests {
             Settings::parse("framing = \"falling\"").unwrap().framing,
             FramingChoice::Falling
         );
+    }
+
+    #[test]
+    fn speed_is_per_second_whatever_the_frame_rate() {
+        let s = |speed| Settings {
+            speed,
+            ..Settings::default()
+        };
+        assert_eq!(s(SpeedChoice::Normal).steps_per_frame(15), 20);
+        assert_eq!(s(SpeedChoice::Normal).steps_per_frame(60), 5);
+        assert_eq!(s(SpeedChoice::Calm).steps_per_frame(30), 7);
+        assert_eq!(s(SpeedChoice::Lively).steps_per_frame(30), 15);
+        assert_eq!(s(SpeedChoice::Lively).steps_per_frame(60), 8);
+        let parsed = Settings::parse("speed = \"calm\"\nsize = \"large\"").unwrap();
+        assert_eq!(parsed.points_per_texel(), 3.0);
+        assert_eq!(parsed.speed, SpeedChoice::Calm);
     }
 
     #[test]

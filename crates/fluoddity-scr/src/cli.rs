@@ -269,9 +269,10 @@ pub struct Cli {
     pub scale: f64,
 
     /// Points per canvas texel: the simulation's resolution (the particle
-    /// count follows, at upstream's density).
-    #[arg(long, default_value_t = 2.0, value_name = "POINTS")]
-    pub texel: f64,
+    /// count follows, at upstream's density); default the settings' size
+    /// (2, normal) in the window modes, 2 in the tools.
+    #[arg(long, value_name = "POINTS")]
+    pub texel: Option<f64>,
 
     /// With --dump: how long to run, in seconds of displayed frames.
     #[arg(long, default_value_t = 20.0, value_name = "SECS")]
@@ -281,9 +282,11 @@ pub struct Cli {
     #[arg(long, value_name = "FPS")]
     pub fps: Option<u32>,
 
-    /// Physics sub-steps per frame.
-    #[arg(long, default_value_t = 10)]
-    pub steps: u32,
+    /// Physics sub-steps per frame; default the settings' speed at the
+    /// frame rate (10 at 30 frames, normal) in the window modes, 10 in the
+    /// tools.
+    #[arg(long, value_name = "N")]
+    pub steps: Option<u32>,
 
     /// Motion blur: renders averaged per frame (1 = none).
     #[arg(long, default_value_t = 1)]
@@ -398,6 +401,17 @@ pub fn windows_saver_args(args: &[String]) -> Option<Mode> {
 }
 
 impl Cli {
+    /// Sub-steps a frame for the tools (dump, bench, survey, search):
+    /// `--steps`, else 10 (the normal speed at 30 frames).
+    pub fn tool_steps(&self) -> u32 {
+        self.steps.unwrap_or(10).max(1)
+    }
+
+    /// Points per texel for the tools: `--texel`, else 2 (normal size).
+    pub fn tool_texel(&self) -> f64 {
+        self.texel.unwrap_or(2.0)
+    }
+
     /// `saved` with what this command line changes.
     pub fn settings(&self, saved: Settings) -> Settings {
         let mut s = saved;

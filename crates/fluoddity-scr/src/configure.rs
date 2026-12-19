@@ -10,6 +10,7 @@ use std::cell::Cell;
 use anyhow::Result;
 use fluoddity_core::settings::{
     FPS_CHOICES, FramingChoice, INTERVAL_CHOICES, LookChoice, PaletteChoice, Play, Settings,
+    SizeChoice, SpeedChoice,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -50,6 +51,8 @@ const ID_FRAMING: u16 = 103;
 const ID_FPS: u16 = 104;
 const ID_SUBTITLES: u16 = 105;
 const ID_LOOK: u16 = 106;
+const ID_SPEED: u16 = 107;
+const ID_SIZE: u16 = 108;
 /// The screen checkboxes: `ID_SCREEN + index`.
 const ID_SCREEN: u16 = 200;
 
@@ -90,6 +93,20 @@ const FRAMINGS: [(&str, FramingChoice); 4] = [
 const LOOKS: [(&str, LookChoice); 2] = [
     ("Glow", LookChoice::Glow),
     ("Membranes", LookChoice::Membranes),
+];
+
+/// The Speed list's titles, in its order.
+const SPEEDS: [(&str, SpeedChoice); 3] = [
+    ("Calm", SpeedChoice::Calm),
+    ("Normal", SpeedChoice::Normal),
+    ("Lively", SpeedChoice::Lively),
+];
+
+/// The Creature size list's titles, in its order.
+const SIZES: [(&str, SizeChoice); 3] = [
+    ("Large", SizeChoice::Large),
+    ("Normal", SizeChoice::Normal),
+    ("Fine", SizeChoice::Fine),
 ];
 
 /// What the project is built on, under the buttons' row.
@@ -195,6 +212,8 @@ struct Dialog {
     palette: HWND,
     framing: HWND,
     look: HWND,
+    speed: HWND,
+    size: HWND,
     fps: HWND,
     subtitles: HWND,
     /// One checkbox per screen, left to right.
@@ -241,6 +260,10 @@ impl Dialog {
                 .get(selection(self.framing))
                 .map_or(s.framing, |(_, f)| *f),
             look: LOOKS.get(selection(self.look)).map_or(s.look, |(_, l)| *l),
+            speed: SPEEDS
+                .get(selection(self.speed))
+                .map_or(s.speed, |(_, v)| *v),
+            size: SIZES.get(selection(self.size)).map_or(s.size, |(_, v)| *v),
             fps: FPS_CHOICES
                 .get(selection(self.fps))
                 .copied()
@@ -435,9 +458,9 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
     const ROW: i32 = 34;
     let control_x = MARGIN + LABEL_W + 4;
     let control_w = WIDTH - MARGIN - control_x;
-    // Play, Each world, Colours, Framing, Look, Frame rate, Subtitles,
-    // Screens.
-    let rows = 8;
+    // Play, Each world, Colours, Framing, Look, Speed, Creature size,
+    // Frame rate, Subtitles, Screens.
+    let rows = 10;
     let all = monitors();
     let screen_rows = (all.len() as i32 - 1) / 4;
     let height = 48 + rows * ROW + 22 * screen_rows + 64;
@@ -626,6 +649,32 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         LOOKS.len() as i32,
     );
     y += ROW;
+    label("Speed", y);
+    let speed_items: Vec<String> = SPEEDS.iter().map(|(t, _)| (*t).to_owned()).collect();
+    let speed = combo(
+        ID_SPEED,
+        y,
+        &speed_items,
+        SPEEDS
+            .iter()
+            .position(|(_, v)| *v == settings.speed)
+            .unwrap_or(1),
+        SPEEDS.len() as i32,
+    );
+    y += ROW;
+    label("Creature size", y);
+    let size_items: Vec<String> = SIZES.iter().map(|(t, _)| (*t).to_owned()).collect();
+    let size = combo(
+        ID_SIZE,
+        y,
+        &size_items,
+        SIZES
+            .iter()
+            .position(|(_, v)| *v == settings.size)
+            .unwrap_or(1),
+        SIZES.len() as i32,
+    );
+    y += ROW;
     label("Frame rate", y);
     let fps_items: Vec<String> = FPS_CHOICES.iter().map(|f| format!("{f} fps")).collect();
     let fps = combo(
@@ -734,6 +783,8 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         palette,
         framing,
         look,
+        speed,
+        size,
         fps,
         subtitles,
         screens,

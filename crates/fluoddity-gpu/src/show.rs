@@ -98,9 +98,10 @@ impl ShowOptions {
     /// How `settings` play: the playlist from `presets` (a collection
     /// shuffled from `seed`, or one preset without end), the interval, the
     /// palettes (from `seed`), the framing, the captions (the title card
-    /// naming `title`, the name and version) and the frame rate; the rest
-    /// as the app's defaults (10 sub-steps, 2 points a texel, no motion
-    /// blur, bloom, the honeycomb, a 2 s fade in).
+    /// naming `title`, the name and version), the frame rate, the speed
+    /// (sub-steps a frame for the frame rate) and the size (points a
+    /// texel); the rest as the app's defaults (no motion blur, bloom, the
+    /// honeycomb, a 2 s fade in).
     pub fn from_settings(
         settings: &fluoddity_core::settings::Settings,
         presets: &[Preset],
@@ -136,10 +137,10 @@ impl ShowOptions {
                 membranes: settings.look == fluoddity_core::settings::LookChoice::Membranes,
                 ..Look::default()
             },
-            steps: 10,
+            steps: settings.steps_per_frame(settings.fps),
             layout: Layout::default(),
             fps: settings.fps,
-            texel: 2.0,
+            texel: settings.points_per_texel(),
             headless: false,
             tour,
             evolve,
