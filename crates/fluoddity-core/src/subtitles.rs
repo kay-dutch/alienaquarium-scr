@@ -96,7 +96,7 @@ pub fn of_world(lead: &Preset, others: &[&Preset]) -> Caption {
 }
 
 /// A preset's technical name: a find's candidate (the last of its lineage,
-/// "s3-0122"), an ecosystem's species ("Mycelium + Mandalas") when its name
+/// "s3-0122", "c8-0225" for a cell-type search's), an ecosystem's species ("Mycelium + Mandalas") when its name
 /// does not already say so, or the collection an upstream preset comes
 /// from.
 pub fn technical(preset: &Preset) -> String {
@@ -285,7 +285,9 @@ mod tests {
         {
             let t = technical(p);
             assert!(
-                t.len() >= 7 && (t.starts_with('s') || t.starts_with('e')) && t.contains('-'),
+                // s: a search's, e: an ecosystem pair's, c: a cell-type
+                // search's candidate.
+                t.len() >= 7 && t.starts_with(['s', 'e', 'c']) && t.contains('-'),
                 "{}: {t:?}",
                 p.name
             );
