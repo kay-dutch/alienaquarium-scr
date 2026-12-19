@@ -23,8 +23,8 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
   of a single simulation that covers the whole desktop. A large single
   organism is brought to the centre of the main screen; elsewhere the
   bodies are framed on the screens' thirds.
-- **Animal palettes**: each world is coloured like an animal (a tiger, a
-  coral snake, a nudibranch...), or in random shades, or in Fluoddity's
+- **Palettes**: each world in its own random shades, or coloured like an
+  animal (a tiger, a coral snake, a nudibranch...), or in Fluoddity's
   rainbow.
 - **Subtitles**: each world's name as it begins, in Cinzel.
 - **Light on the machine**: idle process priority, 30 frames a second by

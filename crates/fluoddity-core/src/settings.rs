@@ -175,7 +175,7 @@ impl Default for Settings {
             version: VERSION,
             play: "best".to_owned(),
             interval: 3,
-            palette: PaletteChoice::Animal,
+            palette: PaletteChoice::Random,
             framing: FramingChoice::Rising,
             look: LookChoice::Glow,
             subtitles: true,
@@ -373,8 +373,9 @@ mod tests {
         // the interval.
         assert_eq!(d.play, "best");
         assert_eq!(d.interval, 3);
-        // The owner, 2026-12-18: animal palettes by default.
-        assert_eq!(d.palette, PaletteChoice::Animal);
+        // The owner: animal palettes by default (2026-12-18), then random
+        // (2026-12-19).
+        assert_eq!(d.palette, PaletteChoice::Random);
         assert_eq!(d.framing, FramingChoice::Rising);
         // Glow until the owner has watched the membranes on screen.
         assert_eq!(d.look, LookChoice::Glow);

@@ -305,7 +305,7 @@ pub struct Cli {
     pub layout: LayoutArg,
 
     /// The colours particles are drawn in (key c: another palette); default
-    /// the settings' (animal), the rainbow in --survey and --search.
+    /// the settings' (random), the rainbow in --survey and --search.
     #[arg(long, value_enum)]
     pub palette: Option<PaletteArg>,
 
