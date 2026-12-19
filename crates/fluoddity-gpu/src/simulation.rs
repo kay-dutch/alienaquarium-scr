@@ -65,6 +65,10 @@ pub struct Simulation {
     slots: Vec<SimulationConfig>,
     /// Each slot's cohort within its species, for the bake.
     cohort_of: wgpu::Buffer,
+    /// Ours: rebirth of an index range (`respawn.wgsl`), for evolution.
+    respawn_pipeline: wgpu::ComputePipeline,
+    respawn_layout: wgpu::BindGroupLayout,
+    respawn_uniforms: wgpu::Buffer,
     /// The world settings.
     world: WorldSettings,
     /// How grid starts are laid out.
@@ -206,7 +210,9 @@ impl Simulation {
         let configs = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("configs"),
             size: (slots.len() * pack::CONFIG_DATA_SIZE) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         // One (x, y) i32 pair per texel; created zeroed, which is the empty
@@ -473,6 +479,45 @@ impl Simulation {
                 &cohort_of,
             ],
         );
+        // Ours: the respawn pass.
+        let respawn_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("respawn"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: compute,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                storage(1, compute, false),
+            ],
+        });
+        let module = shader(device, "respawn", shaders::RESPAWN);
+        let respawn_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("respawn"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("respawn"),
+                    bind_group_layouts: &[Some(&respawn_layout)],
+                    immediate_size: 0,
+                }),
+            ),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let respawn_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("respawn uniforms"),
+            size: 32,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         let mut simulation = Simulation {
             device: device.clone(),
             queue: queue.clone(),
@@ -483,6 +528,9 @@ impl Simulation {
             species: vec![(config.clone(), 1)],
             slots: slots.clone(),
             cohort_of,
+            respawn_pipeline,
+            respawn_layout,
+            respawn_uniforms,
             world,
             layout: Layout::default(),
             homes,
@@ -539,10 +587,128 @@ impl Simulation {
         self.reset();
     }
 
+    /// The world settings.
+    pub fn world(&self) -> WorldSettings {
+        self.world
+    }
+
     /// The slots of the config buffer, before the bake: one per cohort
     /// (and copy) of each species.
     pub fn slots(&self) -> &[SimulationConfig] {
         &self.slots
+    }
+
+    /// The particles of slot `i`: their index range (a slot's particles are
+    /// a fixed share of the buffer, `get_cohort`).
+    pub fn slot_range(&self, i: usize) -> std::ops::Range<u32> {
+        let n = u64::from(self.entity_count);
+        let slots = u64::from(self.slot_count.max(1));
+        let at = |k: u64| ((k * n).div_ceil(slots)) as u32;
+        at(i as u64)..at(i as u64 + 1)
+    }
+
+    /// The slots as the GPU holds them now, rules baked (stalls until the
+    /// GPU is done). For evolution: a child is bred from a parent's baked
+    /// rule.
+    pub fn read_configs(&self) -> anyhow::Result<Vec<SimulationConfig>> {
+        let size = self.configs.size();
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("configs readback"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(&self.configs, 0, &staging, 0, size);
+        self.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        staging.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| anyhow::anyhow!("waiting for the GPU: {e}"))?;
+        rx.recv()
+            .map_err(|_| anyhow::anyhow!("map callback never ran"))?
+            .map_err(|e| anyhow::anyhow!("mapping the configs: {e}"))?;
+        let configs = {
+            let data = staging
+                .slice(..)
+                .get_mapped_range()
+                .map_err(|e| anyhow::anyhow!("reading the configs: {e}"))?;
+            data.as_chunks::<{ pack::CONFIG_DATA_SIZE }>()
+                .0
+                .iter()
+                .map(|r| pack::read_config_record(r))
+                .collect()
+        };
+        staging.unmap();
+        Ok(configs)
+    }
+
+    /// Write slot `i` as `config` is, rule included, with NO bake: the rule
+    /// given is the one its particles obey from the next sub-step (for
+    /// evolution: a child's rule, mutated on the host from a parent's baked
+    /// one). Out of range: nothing.
+    pub fn set_slot(&mut self, i: usize, config: &SimulationConfig) {
+        if i >= self.slot_count as usize {
+            return;
+        }
+        let mut record = vec![0u8; pack::CONFIG_DATA_SIZE];
+        pack::write_config_record(config, &mut record);
+        self.queue
+            .write_buffer(&self.configs, (i * pack::CONFIG_DATA_SIZE) as u64, &record);
+        if let Some(slot) = self.slots.get_mut(i) {
+            *slot = config.clone();
+        }
+    }
+
+    /// Put the particles of slot `i` back as fresh entities in a disc of
+    /// `radius` round `centre` (world units), reproducibly from `seed`,
+    /// before the next sub-step (`respawn.wgsl`). For evolution: a lineage
+    /// reborn beside its parent.
+    pub fn respawn(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        i: usize,
+        centre: [f32; 2],
+        radius: f32,
+        seed: u32,
+    ) {
+        let range = self.slot_range(i);
+        if range.is_empty() {
+            return;
+        }
+        let size = (0.0015 / self.sqrt_world_size) as f32;
+        let mut bytes = Vec::with_capacity(32);
+        for v in [range.start, range.end, i as u32, seed] {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [centre[0], centre[1], radius, size] {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        self.queue.write_buffer(&self.respawn_uniforms, 0, &bytes);
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("respawn"),
+            layout: &self.respawn_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.respawn_uniforms.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: self.entities.as_entire_binding(),
+                },
+            ],
+        });
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("respawn"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.respawn_pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups((range.end - range.start).div_ceil(256), 1, 1);
     }
 
     /// Lay grid starts out as `layout` from the next reset (fences follow
@@ -700,7 +866,9 @@ impl Simulation {
             self.configs = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("configs"),
                 size: bytes.len() as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             });
             rebuild = true;
@@ -947,4 +1115,101 @@ pub(crate) fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Gpu;
+
+    /// Slots read back are the slots written, their rules baked; a slot
+    /// written with `set_slot` reads back as given (no bake); its particles
+    /// are reborn where asked. Skipped without a GPU.
+    #[test]
+    fn slots_round_trip_and_respawn() {
+        let Ok(gpu) = Gpu::headless() else {
+            eprintln!("no GPU: skipped");
+            return;
+        };
+        let preset = fluoddity_core::preset::find("Orchids").unwrap();
+        let desk = fluoddity_core::desk::Desk::new(
+            vec![fluoddity_core::desk::Rect::new(0.0, 0.0, 320.0, 180.0)],
+            1.0,
+        );
+        let mut simulation = Simulation::new(
+            &gpu.device,
+            &gpu.queue,
+            &preset.saved.configs[0],
+            preset.saved.world,
+            desk.canvas,
+            desk.entities,
+        );
+        let run =
+            |simulation: &mut Simulation,
+             frames: u32,
+             before: &mut dyn FnMut(&mut wgpu::CommandEncoder, &Simulation)| {
+                for _ in 0..frames {
+                    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                    before(&mut encoder, simulation);
+                    simulation.run_frame(&mut encoder, 2, |_, _, _| {});
+                    gpu.queue.submit([encoder.finish()]);
+                }
+            };
+        run(&mut simulation, 3, &mut |_, _| {});
+        let baked = simulation.read_configs().unwrap();
+        let n = simulation.slots().len();
+        assert_eq!(baked.len(), n);
+        assert!(n >= 8, "Orchids has many cohorts");
+        // Baked: every slot's rule differs from the parent's (mutated per
+        // cohort), the physics is the parent's.
+        let parent = &preset.saved.configs[0];
+        for (i, b) in baked.iter().enumerate() {
+            assert_ne!(b.rule, parent.rule, "slot {i} not baked");
+            assert_eq!(b.drag, parent.drag);
+            assert_eq!(b.cohorts, parent.cohorts);
+        }
+        // A child: slot 3 gets slot 0's baked rule, nudged; it reads back as
+        // written, and the others keep theirs (no re-bake).
+        let mut child = baked[0].clone();
+        child.rule[5] += 0.25;
+        simulation.set_slot(3, &child);
+        run(&mut simulation, 2, &mut |_, _| {});
+        let again = simulation.read_configs().unwrap();
+        assert_eq!(again[3].rule, child.rule);
+        assert_eq!(again[0].rule, baked[0].rule);
+        assert_eq!(again[n - 1].rule, baked[n - 1].rule);
+        // Rebirth: slot 3's particles land in a small disc round a point.
+        let range = simulation.slot_range(3);
+        assert!(range.end > range.start);
+        assert_eq!(simulation.slot_range(n - 1).end, desk.entities);
+        let centre = [0.6f32, -0.3];
+        let mut once = true;
+        run(&mut simulation, 1, &mut |encoder, s| {
+            if once {
+                s.respawn(encoder, 3, centre, 0.05, 7);
+                once = false;
+            }
+        });
+        let positions = simulation.read_positions().unwrap();
+        let far = positions[range.start as usize..range.end as usize]
+            .iter()
+            .filter(|p| (p[0] - centre[0]).hypot(p[1] - centre[1]) > 0.08)
+            .count();
+        assert!(
+            far * 100 < range.len(),
+            "{far} of {} far from the centre",
+            range.len()
+        );
+        // Another slot was not touched by the rebirth.
+        let other = simulation.slot_range(0);
+        let near = positions[other.start as usize..other.end as usize]
+            .iter()
+            .filter(|p| (p[0] - centre[0]).hypot(p[1] - centre[1]) < 0.08)
+            .count();
+        assert!(
+            near * 10 < other.len(),
+            "{near} of {} near the centre",
+            other.len()
+        );
+    }
 }

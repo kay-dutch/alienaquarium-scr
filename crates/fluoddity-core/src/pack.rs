@@ -101,6 +101,53 @@ pub fn write_config_record(config: &SimulationConfig, target: &mut [u8]) {
     l.f(lane::MISC3 + 3, config.trail_weight);
 }
 
+/// Ours: a `ConfigData` record read back (the slot as the GPU holds it,
+/// its rule baked), the inverse of [`write_config_record`].
+///
+/// # Panics
+/// If `record` is not [`CONFIG_DATA_SIZE`] bytes.
+pub fn read_config_record(record: &[u8]) -> SimulationConfig {
+    assert_eq!(record.len(), CONFIG_DATA_SIZE);
+    let f = |lane: usize| {
+        f64::from(f32::from_le_bytes(
+            record[lane * 4..lane * 4 + 4].try_into().expect("4 bytes"),
+        ))
+    };
+    let i = |lane: usize| {
+        i32::from_le_bytes(record[lane * 4..lane * 4 + 4].try_into().expect("4 bytes"))
+    };
+    SimulationConfig {
+        rule: (0..RULE_FLOATS).map(|k| f(lane::RULE + k)).collect(),
+        sensor_gain: f(lane::SENSOR),
+        sensor_angle: f(lane::SENSOR + 1),
+        sensor_distance: f(lane::SENSOR + 2),
+        mutation_scale: f(lane::SENSOR + 3),
+        global_force_mult: f(lane::FORCE),
+        drag: f(lane::FORCE + 1),
+        strafe_power: f(lane::FORCE + 2),
+        axial_force: f(lane::FORCE + 3),
+        lateral_force: f(lane::MISC),
+        hazard_rate: f(lane::MISC + 1),
+        cohorts: i(lane::MISC + 2),
+        mutation_seed: f(lane::MISC + 3),
+        gravity_force: f(lane::FORCE2),
+        gravity_strafe: f(lane::FORCE2 + 1),
+        initial_conditions: crate::config::InitialConditions::from_index(i64::from(i(
+            lane::FORCE2 + 2,
+        )))
+        .unwrap_or(crate::config::InitialConditions::Grid),
+        cohort_fences: i(lane::FORCE2 + 3) != 0,
+        color_sensitivity: f(lane::MISC2),
+        color_by_cohort: i(lane::MISC2 + 1) != 0,
+        sensor_angle_jitter: f(lane::MISC2 + 2),
+        sensor_distance_jitter: f(lane::MISC2 + 3),
+        radial_gravity: i(lane::MISC3) != 0,
+        gravity_trails: f(lane::MISC3 + 1),
+        color_offset: f(lane::MISC3 + 2),
+        trail_weight: f(lane::MISC3 + 3),
+    }
+}
+
 /// `configs` as consecutive `ConfigData` records (`packConfigs`).
 pub fn pack_configs(configs: &[SimulationConfig]) -> Vec<u8> {
     let mut bytes = vec![0; configs.len() * CONFIG_DATA_SIZE];
@@ -166,6 +213,25 @@ pub fn pack_canvas_uniforms(world: &WorldConfig, frame: i32) -> [u8; CANVAS_UNIF
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A record read back is the config written (every preset: the f32
+    /// rounding the file format already did makes them equal).
+    #[test]
+    fn config_records_round_trip() {
+        for p in crate::preset::shipped().iter().take(40) {
+            for c in &p.saved.configs {
+                let mut record = vec![0u8; CONFIG_DATA_SIZE];
+                write_config_record(c, &mut record);
+                let back = read_config_record(&record);
+                let mut again = vec![0u8; CONFIG_DATA_SIZE];
+                write_config_record(&back, &mut again);
+                assert_eq!(record, again, "{}", p.name);
+                assert_eq!(back.cohorts, c.cohorts);
+                assert_eq!(back.initial_conditions, c.initial_conditions);
+                assert_eq!(back.rule.len(), RULE_FLOATS);
+            }
+        }
+    }
     use crate::config::{Boundary, InitialConditions, WorldSettings};
     use crate::fixture::parity;
 

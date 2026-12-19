@@ -391,6 +391,39 @@ fn dump(
         .unwrap_or(0);
     show.build(&gpu, desk, reference);
 
+    // `--evolve`: lineages by cohort over this world, from the preset's
+    // cohorts or `--lineages` fresh ones.
+    let mut evolver = cli
+        .evolve
+        .then(|| -> Result<_> {
+            let lead = show.current().clone();
+            let desk = show.desk().cloned().context("no desk")?;
+            let simulation = show.simulation_mut().context("no world")?;
+            let mut rng = fluoddity_core::search::Rng::new(cli.seed);
+            if let Some(n) = cli.lineages {
+                let species =
+                    fluoddity_core::evolution::primordial(&lead.saved.configs[0], n, &mut rng);
+                simulation.set_species(&species, lead.saved.world);
+            }
+            let policy = fluoddity_core::evolution::Policy::default();
+            tracing::info!(
+                slots = simulation.slots().len(),
+                generation_s = cli.generation,
+                ?policy,
+                "evolving"
+            );
+            Ok(fluoddity_gpu::evolve::Evolver::new(
+                simulation,
+                &desk,
+                policy,
+                cli.generation,
+                fps,
+                cli.seed,
+            ))
+        })
+        .transpose()?;
+    let stem = path.with_extension("");
+
     let started = Instant::now();
     for _ in 0..frames {
         let mut list: Vec<Output<'_>> = outputs
@@ -405,6 +438,17 @@ fn dump(
         show.frame(&gpu, &mut list, reference, 1.0 / f64::from(fps));
         drop(list);
         wait(&gpu)?;
+        if let (Some(evolver), Some(simulation)) = (&mut evolver, show.simulation_mut())
+            && let Some(birth) = evolver.frame(&gpu, simulation)?
+        {
+            // The world as it was at the birth, from the first screen.
+            let (display, target, _) = &outputs[0];
+            let rgba = target.read(&gpu)?;
+            let [w, h] = display.size();
+            let at = format!("{}-g{:03}.png", stem.display(), birth.generation);
+            image::save_buffer(&at, &rgba, w, h, image::ExtendedColorType::Rgba8)
+                .with_context(|| format!("writing {at}"))?;
+        }
     }
     let ms = started.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
 

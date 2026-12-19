@@ -190,6 +190,20 @@ pub struct Cli {
     #[arg(long)]
     pub no_subtitles: bool,
 
+    /// With --dump: evolve the world (lineages by cohort): a generation
+    /// every --generation seconds; a frame is saved at each birth.
+    #[arg(long)]
+    pub evolve: bool,
+
+    /// With --evolve: start from this many lineages with fresh random
+    /// rules (the preset's physics) instead of the preset's own cohorts.
+    #[arg(long, value_name = "N")]
+    pub lineages: Option<usize>,
+
+    /// With --evolve: seconds per generation.
+    #[arg(long, default_value_t = 20.0, value_name = "SECS")]
+    pub generation: f64,
+
     /// Other species to put in each preset's world (names, any case):
     /// they share it, the preset's world settings lead.
     #[arg(long, value_delimiter = ',', value_name = "NAME,...")]

@@ -2,6 +2,7 @@
 //! MIT, Copyright (c) 2026 Jesse Gelders) driven from Rust.
 
 pub mod display;
+pub mod evolve;
 pub mod frame;
 pub mod framing;
 pub mod gpu;

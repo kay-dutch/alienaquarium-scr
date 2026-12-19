@@ -7,6 +7,7 @@ pub mod config;
 pub mod desk;
 pub mod display;
 pub mod ecosystem;
+pub mod evolution;
 pub mod framing;
 pub mod layout;
 pub mod metrics;
