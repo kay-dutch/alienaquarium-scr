@@ -119,13 +119,10 @@ impl ShowOptions {
     ) -> ShowOptions {
         use fluoddity_core::settings::Play;
         let play = Play::parse(&settings.play, presets);
-        let pool = play.pool(presets);
-        let (order, interval) = match play {
-            Play::One(_) => (pool, None),
-            _ => (
-                fluoddity_core::showcase::shuffled(pool, seed),
-                Some(Duration::from_secs(u64::from(settings.interval) * 60)),
-            ),
+        let order = play.order(presets, seed);
+        let interval = match play {
+            Play::One(_) => None,
+            _ => Some(Duration::from_secs(u64::from(settings.interval) * 60)),
         };
         let tour = (play == Play::Showcase).then_some(seed);
         let evolve = (play == Play::Evolution).then_some(Evolve {

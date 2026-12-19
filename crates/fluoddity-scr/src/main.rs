@@ -741,13 +741,16 @@ fn main() -> Result<()> {
                 (None, Some(_)) => (vec![presets[index].clone()], 0, None, None),
                 (None, None) => {
                     let play = Play::parse(&settings.play, &presets);
-                    let pool = play.pool(&presets);
                     if let Play::One(_) = play {
-                        let playlist = pool.iter().map(|&i| presets[i].clone()).collect();
+                        let playlist = play
+                            .order(&presets, 0)
+                            .iter()
+                            .map(|&i| presets[i].clone())
+                            .collect();
                         (playlist, 0, None, None)
                     } else {
                         let seed = clock_seed();
-                        let order = fluoddity_core::showcase::shuffled(pool, seed);
+                        let order = play.order(&presets, seed);
                         tracing::info!(play = play.name(), presets = order.len(), "playlist");
                         let playlist = order.iter().map(|&i| presets[i].clone()).collect();
                         // The showcase: a quick tour, not the interval.

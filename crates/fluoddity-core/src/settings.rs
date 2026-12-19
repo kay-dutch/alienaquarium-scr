@@ -120,7 +120,8 @@ pub enum Play {
     /// The best: the finds, the favourites and the giants, shuffled, each
     /// for the interval.
     Best,
-    /// The showcase: the best as a quick tour, 10-12 seconds each.
+    /// The showcase: every preset as a quick tour, 10-12 seconds each, the
+    /// best first.
     Showcase,
     /// The best's zoos (eight lineages or more), each evolving for its
     /// slot.
@@ -175,7 +176,7 @@ impl Play {
                 .collect()
         };
         match self {
-            Play::Best | Play::Showcase => crate::showcase::pool(presets),
+            Play::Best => crate::showcase::pool(presets),
             Play::Evolution => crate::showcase::pool(presets)
                 .into_iter()
                 .filter(|&i| lineages(&presets[i]) >= EVOLUTION_LINEAGES)
@@ -184,8 +185,26 @@ impl Play {
             Play::Finds => (0..presets.len())
                 .filter(|&i| presets[i].category == "Found")
                 .collect(),
-            Play::All => (0..presets.len()).collect(),
+            Play::All | Play::Showcase => (0..presets.len()).collect(),
             Play::One(name) => named(&[name.as_str()]),
+        }
+    }
+
+    /// The order it plays in, from `seed`: one preset as it is; the
+    /// showcase the best shuffled, then the rest shuffled; the others
+    /// shuffled.
+    pub fn order(&self, presets: &[Preset], seed: u64) -> Vec<usize> {
+        use crate::showcase::shuffled;
+        match self {
+            Play::One(_) => self.pool(presets),
+            Play::Showcase => {
+                let best = Play::Best.pool(presets);
+                let rest = (0..presets.len()).filter(|i| !best.contains(i)).collect();
+                let mut order = shuffled(best, seed);
+                order.extend(shuffled(rest, seed.wrapping_add(1)));
+                order
+            }
+            _ => shuffled(self.pool(presets), seed),
         }
     }
 }
@@ -196,8 +215,8 @@ impl Play {
 pub struct Settings {
     /// Layout version of the file.
     pub version: u32,
-    /// What plays: "best", "showcase" (a quick tour), "giants", "finds",
-    /// "all", or a preset's name (see [`Play`]).
+    /// What plays: "best", "showcase" (a quick tour of all, the best
+    /// first), "giants", "finds", "all", or a preset's name (see [`Play`]).
     pub play: String,
     /// Minutes each world plays (giants twice as long).
     pub interval: u32,
@@ -395,7 +414,7 @@ impl Settings {
         let body = toml::to_string_pretty(self)?;
         Ok(format!(
             "# Alien Aquarium settings. Keys:\n\
-             #   play       \"best\", \"showcase\" (a quick tour), \"evolution\", \"giants\",\n\
+             #   play       \"best\", \"showcase\" (a quick tour of all, the best first), \"evolution\", \"giants\",\n\
              #              \"finds\", \"all\", or a world's name\n\
              #   interval   minutes each world plays: 1, 2, 3, 5 or 10 (giants twice)\n\
              #   palette    \"animal\", \"random\" or \"rainbow\"\n\
@@ -528,7 +547,18 @@ mod tests {
         let presets = crate::preset::shipped();
         assert_eq!(Play::parse("Showcase", &presets), Play::Showcase);
         assert_eq!(Play::parse("best", &presets), Play::Best);
-        assert_eq!(Play::Best.pool(&presets), Play::Showcase.pool(&presets));
+        // The showcase is everything, the best first.
+        let best = Play::Best.pool(&presets);
+        let tour = Play::Showcase.order(&presets, 3);
+        assert_eq!(tour.len(), presets.len());
+        let mut sorted = tour.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..presets.len()).collect::<Vec<_>>());
+        let mut head = tour[..best.len()].to_vec();
+        head.sort_unstable();
+        let mut best_sorted = best.clone();
+        best_sorted.sort_unstable();
+        assert_eq!(head, best_sorted);
         assert_eq!(Play::parse("giants", &presets), Play::Giants);
         assert_eq!(
             Play::parse("caterpillars", &presets),

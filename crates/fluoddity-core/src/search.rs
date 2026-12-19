@@ -103,6 +103,22 @@ pub fn mutate_rule(rule: &[f64], amount: f64, rng: &mut Rng) -> Vec<f64> {
         .collect()
 }
 
+/// The trail persistence with its half-life (in steps) scaled by
+/// e^(0.7 `shift`), `shift` in -1..1, kept within [`PERSISTENCE`].
+pub fn trail_memory(persistence: f64, shift: f64) -> f64 {
+    let p = persistence.clamp(PERSISTENCE.0, PERSISTENCE.1);
+    let half_life = 0.5f64.ln() / p.ln() * (0.7 * shift).exp();
+    f64::from(
+        0.5f64
+            .powf(1.0 / half_life)
+            .clamp(PERSISTENCE.0, PERSISTENCE.1) as f32,
+    )
+}
+
+/// The trail persistence the search keeps to: from short memory (half-life
+/// about 10 steps) to long (about 90).
+pub const PERSISTENCE: (f64, f64) = (0.93, 0.992);
+
 /// A candidate from `parent`, of `kind`, notes saying where it came from.
 pub fn candidate(parent: &Preset, kind: Kind, rng: &mut Rng) -> SavedConfig {
     let mut saved = parent.saved.clone();
@@ -128,6 +144,13 @@ pub fn candidate(parent: &Preset, kind: Kind, rng: &mut Rng) -> SavedConfig {
     }
     // A new cohort mutation, so even the cohorts are new species.
     config.mutation_seed = rng.unit();
+    // Half the candidates remember their trails longer or shorter: the
+    // half-life scaled by up to e^0.7 either way. Long memory is what gives
+    // bodies limbs and inner structure (aphid91's presets sit near 0.98,
+    // Fluoddity-Web's mostly at 0.938, where bodies round into discs).
+    if rng.unit() < 0.5 {
+        saved.world.trail_persistence = trail_memory(saved.world.trail_persistence, rng.signed());
+    }
     // f32 values, as upstream's files hold and the GPU reads: they also
     // survive the file format exactly.
     let f32ed = |x: &mut f64| *x = f64::from(*x as f32);
@@ -191,6 +214,19 @@ mod tests {
     }
 
     #[test]
+    fn trail_memory_scales_the_half_life() {
+        let half = |p: f64| 0.5f64.ln() / p.ln();
+        // 0.938 is about 11 steps; up by e^0.7 is about 22.
+        let up = trail_memory(0.938, 1.0);
+        assert!((half(up) / half(0.938) - 0.7f64.exp()).abs() < 0.02, "{up}");
+        assert!(trail_memory(0.938, -1.0) < 0.938);
+        assert_eq!(trail_memory(0.95, 0.0), f64::from(0.95f32));
+        // Kept within the range.
+        assert_eq!(trail_memory(0.991, 1.0), f64::from(PERSISTENCE.1 as f32));
+        assert_eq!(trail_memory(0.9, -1.0), f64::from(PERSISTENCE.0 as f32));
+    }
+
+    #[test]
     fn candidates_keep_the_parents_shape() {
         let parent = crate::preset::find("Orchids").unwrap();
         let mut rng = Rng::new(42);
@@ -201,7 +237,10 @@ mod tests {
             assert_ne!(k.rule, p.rule);
             assert_eq!(k.cohorts, p.cohorts);
             assert_eq!(k.initial_conditions, p.initial_conditions);
-            assert_eq!(c.world, parent.saved.world);
+            assert_eq!(c.world.boundary, parent.saved.world.boundary);
+            assert_eq!(c.world.trail_diffusion, parent.saved.world.trail_diffusion);
+            let p = c.world.trail_persistence;
+            assert!((PERSISTENCE.0..=PERSISTENCE.1).contains(&p), "{p}");
             assert!(c.notes.contains("Orchids"));
             // And it survives the file format.
             let json = serde_json::to_string(&crate::preset::to_document(&c)).unwrap();

@@ -507,6 +507,7 @@ mod tests {
             radius: 2.0,
             nuclei,
             variation: 0.0,
+            solidity: 1.0,
         };
         let seg = Segmentation {
             bodies: vec![

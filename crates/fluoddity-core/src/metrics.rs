@@ -283,6 +283,10 @@ pub struct Body {
     /// Spread of density inside it: standard deviation over mean (0 for a
     /// uniform blob).
     pub variation: f32,
+    /// Its area over its convex hull's (cells unwrapped round the seed): 1
+    /// for a disc or a square, low for limbs, tentacles and branches.
+    /// Structure as the eye sees it; compactness rewards plain discs.
+    pub solidity: f32,
 }
 
 /// The regions of `d` and the region of each cell (`u32::MAX` for none).
@@ -403,6 +407,13 @@ pub fn segment(d: &Density, enter: u32, stay: u32, min_mass: u32, wrap: bool) ->
             r2 += f64::from(d.count[i]) * f64::from(dx * dx + dy * dy);
         }
         let area = members.len() as u32;
+        // The hull of the member cells' corners.
+        let mut corners: Vec<[f32; 2]> = Vec::with_capacity(members.len() * 4);
+        for &i in &members {
+            let (x, y) = (unwrap((i % w) as f32, sx, w), unwrap((i / w) as f32, sy, h));
+            corners.extend([[x, y], [x + 1.0, y], [x, y + 1.0], [x + 1.0, y + 1.0]]);
+        }
+        let solidity = (area as f32 / hull_area(&mut corners).max(1.0)).min(1.0);
         let mean = mass as f32 / area as f32;
         let var = members
             .iter()
@@ -440,6 +451,7 @@ pub fn segment(d: &Density, enter: u32, stay: u32, min_mass: u32, wrap: bool) ->
             radius: (r2 / f64::from(mass)).sqrt() as f32,
             nuclei,
             variation: var.sqrt() / mean.max(1e-6),
+            solidity,
         });
         // Relabel compactly is not needed: ids follow `bodies`.
     }
@@ -449,6 +461,45 @@ pub fn segment(d: &Density, enter: u32, stay: u32, min_mass: u32, wrap: bool) ->
         }
     }
     Segmentation { bodies, label }
+}
+
+/// The area of the convex hull of `points` (Andrew's monotone chain; sorts
+/// them in place). Under three points: 0.
+pub fn hull_area(points: &mut [[f32; 2]]) -> f32 {
+    if points.len() < 3 {
+        return 0.0;
+    }
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut hull: Vec<[f32; 2]> = Vec::with_capacity(points.len() / 2 + 2);
+    for pass in 0..2 {
+        let start = hull.len();
+        let chain = |p: [f32; 2], hull: &mut Vec<[f32; 2]>| {
+            while hull.len() >= start + 2
+                && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(p);
+        };
+        if pass == 0 {
+            points.iter().for_each(|&p| chain(p, &mut hull));
+        } else {
+            points.iter().rev().for_each(|&p| chain(p, &mut hull));
+        }
+        hull.pop();
+    }
+    let n = hull.len();
+    (0..n)
+        .map(|k| {
+            let (a, b) = (hull[k], hull[(k + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f32>()
+        .abs()
+        / 2.0
 }
 
 /// A body followed from one sample to the next.
@@ -542,6 +593,9 @@ pub struct BodyStats {
     pub speed: f32,
     /// Mass-weighted mean compactness.
     pub compactness: f32,
+    /// Mass-weighted mean [`Body::solidity`] of the bodies the taste score
+    /// counts (1 when there are none): low for limbs and branches.
+    pub solidity: f32,
     /// The creature score: bodies of creature size that are compact,
     /// persistent and moving, per 1 000 cells; 0 for a monolith (one body
     /// with over half the particles) or a soup (under a tenth bound).
@@ -647,11 +701,14 @@ pub fn body_stats(
     let big_min = (taste_of.big * total_f) as u32;
     let big = a.bodies.iter().filter(|b| b.mass >= big_min).count() as u32;
     let (mut taste, mut nuclei, mut counted) = (0f32, 0f32, 0usize);
+    let (mut solid, mut solid_mass) = (0f32, 0f32);
     for &i in order.iter().take(taste_of.top) {
         let body = &a.bodies[i];
         if body.mass < big_min {
             break;
         }
+        solid += body.mass as f32 * body.solidity;
+        solid_mass += body.mass as f32;
         let persistence = tracks.get(i).map_or(0.0, |t| t.persistence);
         let size = (body.mass as f32 / (taste_of.full * total_f))
             .min(1.0)
@@ -686,6 +743,11 @@ pub fn body_stats(
         persistence: mean(j),
         speed: mean(v),
         compactness: mean(c),
+        solidity: if solid_mass > 0.0 {
+            solid / solid_mass
+        } else {
+            1.0
+        },
         score: if monolith || soup {
             0.0
         } else {
@@ -801,6 +863,37 @@ pub fn taste_score(frame: &FrameStats, bodies: &BodyStats, colour: f32, detail: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solidity_is_low_for_limbs() {
+        // A filled square of cells, and a plus sign of the same span.
+        let mut square = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [2.0, 2.0]];
+        assert!((hull_area(&mut square) - 16.0).abs() < 1e-4);
+        let grid = |cells: &[(usize, usize)]| {
+            let mut count = vec![0u32; 16 * 16];
+            for &(x, y) in cells {
+                count[y * 16 + x] = 10;
+            }
+            Density {
+                width: 16,
+                height: 16,
+                count,
+                cell_of: Vec::new(),
+            }
+        };
+        let blob: Vec<(usize, usize)> = (4..9).flat_map(|y| (4..9).map(move |x| (x, y))).collect();
+        let plus: Vec<(usize, usize)> = (2..11)
+            .map(|x| (x, 6))
+            .chain((2..11).filter(|&y| y != 6).map(|y| (6, y)))
+            .collect();
+        let s = |cells| segment(&grid(cells), 5, 5, 1, true).bodies[0].solidity;
+        assert_eq!(s(&blob), 1.0);
+        // 17 cells in a hull of half a 9x9 square's diagonal box plus arms.
+        assert!(s(&plus) < 0.5, "{}", s(&plus));
+        // Across the seam it is the same body, the same solidity.
+        let seam: Vec<(usize, usize)> = blob.iter().map(|&(x, y)| ((x + 10) % 16, y)).collect();
+        assert_eq!(s(&seam), 1.0);
+    }
 
     fn probe(w: usize, h: usize, f: impl Fn(usize, usize) -> f32) -> Probe {
         Probe {

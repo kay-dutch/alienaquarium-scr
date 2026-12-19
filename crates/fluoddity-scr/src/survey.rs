@@ -111,7 +111,7 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
     let mut csv = String::from(
         "category,preset,seconds,fill,blowout,motion,structure,verdict,frame_score,\
          bodies,bound,largest,persistence,speed,compactness,creature_score,\
-         colour,detail,big,nuclei,taste,taste_score,drift,organism\n",
+         colour,detail,big,nuclei,taste,taste_score,drift,organism,solidity\n",
     );
     let started = Instant::now();
     for (n, preset) in presets.iter().enumerate() {
@@ -263,7 +263,7 @@ fn row(
     let _ = writeln!(
         csv,
         "{},{},{},{:.4},{:.4},{:.5},{:.4},{:?},{:.4},{},{:.4},{:.4},{:.4},{:.3},{:.4},{:.4},\
-         {:.1},{:.3},{},{:.2},{:.4},{:.4},{:.4},{:.4}",
+         {:.1},{:.3},{},{:.2},{:.4},{:.4},{:.4},{:.4},{:.4}",
         preset.category,
         preset.name,
         seconds,
@@ -287,7 +287,8 @@ fn row(
         b.taste,
         metrics::taste_score(f, b, colour, detail),
         f.drift,
-        b.organism
+        b.organism,
+        b.solidity
     );
 }
 
