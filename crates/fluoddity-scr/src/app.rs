@@ -312,6 +312,7 @@ impl App {
                 0,
             ),
             Mode::Dump { .. }
+            | Mode::Record { .. }
             | Mode::Bench(_)
             | Mode::Survey { .. }
             | Mode::Search { .. }

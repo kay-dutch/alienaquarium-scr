@@ -84,6 +84,11 @@ pub enum Mode {
         /// Output file.
         path: PathBuf,
     },
+    /// Render `--seconds` headless, every frame as raw BGRA (a video).
+    Record {
+        /// Output file, `-` for standard output.
+        path: PathBuf,
+    },
     /// Render frames offscreen as fast as the GPU allows and report the
     /// time per frame.
     Bench(u32),
@@ -129,6 +134,18 @@ pub struct Cli {
     #[arg(long, value_name = "FILE")]
     pub dump: Option<PathBuf>,
 
+    /// Render `--seconds` headless and write every frame as raw BGRA to
+    /// FILE (`-`: standard output), for `scripts/bgra2mp4.swift` (a video).
+    /// Plays `--play` (the settings' default otherwise) in the order drawn
+    /// from `--seed`, the showcase with its evolution chapters, unless
+    /// `--only` or `--preset` choose.
+    #[arg(long, value_name = "FILE")]
+    pub record: Option<PathBuf>,
+
+    /// With --record: fade the last SECS to black.
+    #[arg(long, default_value_t = 0.0, value_name = "SECS")]
+    pub fade_out: f64,
+
     /// Render `--rounds` rounds of FRAMES frames of `--size` offscreen,
     /// after a warm-up, and log the time per frame (minimum and median).
     #[arg(long, value_name = "FRAMES")]
@@ -154,7 +171,9 @@ pub struct Cli {
     #[arg(long, default_value_t = 100, value_name = "N")]
     pub candidates: u32,
 
-    /// With --search: the random seed (a search is reproducible from it).
+    /// With --search: the random seed (a search is reproducible from it);
+    /// with --record: the playlist's order, its tour slots and, unless
+    /// `--palette-seed` is given, its palettes.
     #[arg(long, default_value_t = 1)]
     pub seed: u64,
 
@@ -475,6 +494,9 @@ impl Cli {
         }
         if let Some(dir) = &self.search {
             return Mode::Search { dir: dir.clone() };
+        }
+        if let Some(path) = &self.record {
+            return Mode::Record { path: path.clone() };
         }
         if let Some(path) = &self.dump {
             return Mode::Dump { path: path.clone() };

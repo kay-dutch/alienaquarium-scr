@@ -101,6 +101,16 @@ In a window, Space or → is the next world, ← the previous, `r` starts
 the world again, `c` another palette, `t` the trails instead of the
 particles, Esc or `q` quits. As a screen saver any input ends it.
 
+To make a video (macOS): record the frames and encode them with
+AVFoundation, here the showcase for five minutes in 4K with a fade at the
+end:
+
+```
+swiftc -O scripts/bgra2mp4.swift -o /tmp/bgra2mp4
+cargo run --release -- --record - --play showcase --seed 7 --size 3840x2160 --fps 30 \
+  --seconds 300 --fade-out 2 | /tmp/bgra2mp4 3840 2160 30 showcase.mp4 60
+```
+
 ## Credits
 
 - **[Fluoddity](https://github.com/aphid91/Fluoddity)** by aphid91 and

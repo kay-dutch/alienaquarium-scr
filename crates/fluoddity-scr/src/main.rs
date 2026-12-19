@@ -357,13 +357,31 @@ fn wait(gpu: &Gpu) -> Result<()> {
 /// `--dump`: run `--seconds` of the preset headless over one screen of
 /// `--size` or the desktop of `--screens` (one simulation, each screen
 /// drawn where it sits), and save the last frame.
-fn dump(
-    cli: &Cli,
+/// Where a headless run's pictures go.
+enum Out<'a> {
+    /// The last frame, as a PNG.
+    Png(&'a Path),
+    /// Every frame, raw BGRA, to a file or (`-`) standard output.
+    Record(&'a Path),
+}
+
+/// What a headless run plays.
+struct Plan {
     playlist: Vec<Preset>,
     interval: Option<std::time::Duration>,
-    with: &[&Preset],
-    path: &Path,
-) -> Result<()> {
+    /// The tour's seed (the showcase), and its evolution chapters.
+    tour: Option<u64>,
+    chapters: Vec<usize>,
+}
+
+fn dump(cli: &Cli, plan: Plan, with: &[&Preset], out: Out<'_>) -> Result<()> {
+    let Plan {
+        playlist,
+        interval,
+        tour,
+        chapters,
+    } = plan;
+    let recording = matches!(out, Out::Record(_));
     let scale = cli.scale.clamp(0.25, 8.0);
     let desk = desk(cli);
     let px = |v: f64| (v * scale).round() as i64;
@@ -402,7 +420,13 @@ fn dump(
         preset: 0,
         interval,
         fade: secs(cli.fade).unwrap_or_default(),
-        palette: palette_choice(&settings, cli),
+        // A recording's palettes follow its seed (a take can be made again).
+        palette: settings.palette_kind().map(|kind| {
+            let seed = cli
+                .palette_seed
+                .unwrap_or_else(|| if recording { cli.seed } else { clock_seed() });
+            (kind, seed)
+        }),
         framing: framing_mood(&settings),
         with: with.iter().map(|p| (*p).clone()).collect(),
         title: settings
@@ -418,8 +442,8 @@ fn dump(
         fps,
         texel: cli.tool_texel(),
         headless: true,
-        tour: None,
-        chapters: Vec::new(),
+        tour,
+        chapters,
         // `--evolve`: lineages by cohort, from the preset's cohorts or
         // `--lineages` strong mutants.
         cell_types: cell_types(cli),
@@ -442,10 +466,40 @@ fn dump(
         .unwrap_or(0);
     show.build(&gpu, desk, reference);
 
-    let stem = path.with_extension("");
+    let stem = match out {
+        Out::Png(path) => path.with_extension(""),
+        Out::Record(_) => std::path::PathBuf::new(),
+    };
+    // The desk's picture, every screen in its place (RGBA).
+    let mut picture = vec![0u8; width as usize * height as usize * 4];
+    let composite = |outputs: &[(Display, Offscreen, [usize; 2])], picture: &mut [u8]| {
+        for (display, target, at) in outputs {
+            let rgba = target.read(&gpu)?;
+            for (y, row) in rgba
+                .chunks_exact(display.size()[0] as usize * 4)
+                .enumerate()
+            {
+                let start = ((at[1] + y) * width as usize + at[0]) * 4;
+                let end = (start + row.len()).min(picture.len());
+                picture[start..end].copy_from_slice(&row[..end - start]);
+            }
+        }
+        anyhow::Ok(())
+    };
+    let mut sink: Option<Box<dyn std::io::Write>> = match out {
+        Out::Record(path) if path.as_os_str() == "-" => {
+            Some(Box::new(std::io::BufWriter::new(std::io::stdout().lock())))
+        }
+        Out::Record(path) => Some(Box::new(std::io::BufWriter::new(
+            std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?,
+        ))),
+        Out::Png(_) => None,
+    };
+    let fade_frames = (cli.fade_out.max(0.0) * f64::from(fps)).round() as u32;
+    let mut bgra = Vec::new();
 
     let started = Instant::now();
-    for _ in 0..frames {
+    for n in 0..frames {
         let mut list: Vec<Output<'_>> = outputs
             .iter_mut()
             .enumerate()
@@ -458,6 +512,23 @@ fn dump(
         let birth = show.frame(&gpu, &mut list, reference, 1.0 / f64::from(fps));
         drop(list);
         wait(&gpu)?;
+        if let Some(sink) = &mut sink {
+            composite(&outputs, &mut picture)?;
+            // The last `--fade-out` seconds fade to black.
+            let left = frames - n;
+            let gain = if left <= fade_frames {
+                f32::from(u16::try_from(left - 1).unwrap_or(u16::MAX)) / fade_frames as f32
+            } else {
+                1.0
+            };
+            bgra.clear();
+            bgra.extend(picture.as_chunks::<4>().0.iter().flat_map(|p| {
+                let f = |v: u8| (f32::from(v) * gain).round() as u8;
+                [f(p[2]), f(p[1]), f(p[0]), 255]
+            }));
+            sink.write_all(&bgra).context("writing a frame")?;
+            continue;
+        }
         if let Some(birth) = birth {
             // The world as it was at the birth, from the first screen.
             let (display, target, _) = &outputs[0];
@@ -469,19 +540,25 @@ fn dump(
         }
     }
     let ms = started.elapsed().as_secs_f64() * 1000.0 / f64::from(frames);
-
-    let mut picture = vec![0u8; width as usize * height as usize * 4];
-    for (display, target, at) in &outputs {
-        let rgba = target.read(&gpu)?;
-        for (y, row) in rgba
-            .chunks_exact(display.size()[0] as usize * 4)
-            .enumerate()
-        {
-            let start = ((at[1] + y) * width as usize + at[0]) * 4;
-            let end = (start + row.len()).min(picture.len());
-            picture[start..end].copy_from_slice(&row[..end - start]);
+    let path = match out {
+        Out::Record(path) => {
+            if let Some(mut sink) = sink {
+                sink.flush().context("writing the last frames")?;
+            }
+            tracing::info!(
+                path = %path.display(),
+                width,
+                height,
+                fps,
+                frames,
+                ms_per_frame = format_args!("{ms:.2}"),
+                "wrote recording"
+            );
+            return Ok(());
         }
-    }
+        Out::Png(path) => path,
+    };
+    composite(&outputs, &mut picture)?;
     image::save_buffer(
         path,
         &picture,
@@ -689,7 +766,58 @@ fn main() -> Result<()> {
                 None => vec![presets[index].clone()],
             };
             let interval = cli.interval.and_then(secs).filter(|_| playlist.len() > 1);
-            dump(&cli, playlist, interval, &with, &path)
+            let plan = Plan {
+                playlist,
+                interval,
+                tour: None,
+                chapters: Vec::new(),
+            };
+            dump(&cli, plan, &with, Out::Png(&path))
+        }
+        Mode::Record { path } => {
+            // `--only` or `--preset` as in a dump; else the settings'
+            // `play` (`--play`), in the order drawn from `--seed`.
+            let settings = cli.settings(Settings::default());
+            let plan = match (&cli.only, &cli.preset) {
+                (Some(names), _) => Plan {
+                    playlist: names
+                        .iter()
+                        .map(|n| {
+                            presets
+                                .iter()
+                                .find(|p| p.name.eq_ignore_ascii_case(n))
+                                .cloned()
+                                .with_context(|| format!("no preset {n:?} (see --list)"))
+                        })
+                        .collect::<Result<_>>()?,
+                    interval: cli.interval.and_then(secs),
+                    tour: None,
+                    chapters: Vec::new(),
+                },
+                (None, Some(_)) => Plan {
+                    playlist: vec![presets[index].clone()],
+                    interval: None,
+                    tour: None,
+                    chapters: Vec::new(),
+                },
+                (None, None) => {
+                    let play = Play::parse(&settings.play, &presets);
+                    let order = play.order(&presets, cli.seed);
+                    tracing::info!(play = play.name(), presets = order.len(), "playlist");
+                    Plan {
+                        playlist: order.iter().map(|&i| presets[i].clone()).collect(),
+                        interval: match play {
+                            Play::One(_) => None,
+                            _ => Some(std::time::Duration::from_secs(
+                                u64::from(settings.interval) * 60,
+                            )),
+                        },
+                        tour: (play == Play::Showcase).then_some(cli.seed),
+                        chapters: play.chapters(&order, &presets),
+                    }
+                }
+            };
+            dump(&cli, plan, &with, Out::Record(&path))
         }
         Mode::Bench(frames) => bench(&cli, &presets[index], frames),
         Mode::Survey { dir } => {
