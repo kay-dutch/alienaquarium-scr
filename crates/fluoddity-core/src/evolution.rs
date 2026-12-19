@@ -203,6 +203,65 @@ pub fn primordial(
         .collect()
 }
 
+/// Syllables lineage names are made of: an opening, a middle and an
+/// ending, read as made-up creature names (Velora, Thessa, Ombrix).
+const OPENINGS: [&str; 16] = [
+    "V", "Th", "Om", "S", "K", "L", "M", "Ar", "El", "Z", "Qu", "N", "D", "Gr", "Cal", "Ser",
+];
+const MIDDLES: [&str; 8] = ["e", "a", "o", "i", "u", "ae", "y", "io"];
+const ENDINGS: [&str; 12] = [
+    "lora", "ssa", "brix", "lyn", "nix", "ra", "ven", "lith", "dos", "rule", "mara", "thys",
+];
+
+/// Names for `n` lineages from `seed`: made-up creature names, all
+/// different.
+pub fn lineage_names(seed: u64, n: usize) -> Vec<String> {
+    let mut rng = Rng::new(seed ^ 0x6e61_6d65);
+    let mut names: Vec<String> = Vec::with_capacity(n);
+    while names.len() < n {
+        let name = format!(
+            "{}{}{}",
+            OPENINGS[rng.below(OPENINGS.len())],
+            MIDDLES[rng.below(MIDDLES.len())],
+            ENDINGS[rng.below(ENDINGS.len())]
+        );
+        // 1 536 combinations: past that many lineages, number the rest.
+        if !names.contains(&name) {
+            names.push(name);
+        } else if names.len() >= OPENINGS.len() * MIDDLES.len() * ENDINGS.len() {
+            names.push(format!("{name} {}", names.len() + 1));
+        }
+    }
+    names
+}
+
+/// The words for the `nth` child (1 = the first).
+fn ordinal(nth: u32) -> String {
+    const WORDS: [&str; 10] = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth",
+    ];
+    WORDS
+        .get(nth.saturating_sub(1) as usize)
+        .map_or_else(|| format!("{nth}th"), |w| (*w).to_owned())
+}
+
+/// What a birth is called: "A child of Velora was born" (`depth` one,
+/// the founder's first child), "A third child of Velora was born" (`nth`:
+/// its children so far, this one included), "A grandchild of Velora was
+/// born", "A great-grandchild of Velora was born", then "A descendant of
+/// Velora was born".
+pub fn birth_words(name: &str, depth: u32, nth: u32) -> String {
+    let who = match depth {
+        0 | 1 if nth <= 1 => "A child".to_owned(),
+        0 | 1 => format!("A {} child", ordinal(nth)),
+        2 => "A grandchild".to_owned(),
+        3 => "A great-grandchild".to_owned(),
+        _ => "A descendant".to_owned(),
+    };
+    format!("{who} of {name} was born")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +379,51 @@ mod tests {
         assert_eq!(
             select(&verdicts[..1], &founders[..1], &[false], &policy),
             None
+        );
+    }
+
+    #[test]
+    fn lineages_are_named_and_births_told() {
+        let names = lineage_names(7, 64);
+        assert_eq!(names.len(), 64);
+        assert_eq!(names, lineage_names(7, 64));
+        assert_ne!(names, lineage_names(8, 64));
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 64, "{names:?}");
+        assert!(
+            names
+                .iter()
+                .all(|n| n.len() >= 4 && n.chars().next().unwrap().is_uppercase())
+        );
+        // More lineages than combinations still get names, all different.
+        let many = lineage_names(1, 1600);
+        let mut u = many.clone();
+        u.sort();
+        u.dedup();
+        assert_eq!(u.len(), 1600);
+        // The owner's wording: "A child of <this> was born".
+        assert_eq!(birth_words("Velora", 1, 1), "A child of Velora was born");
+        assert_eq!(
+            birth_words("Velora", 1, 3),
+            "A third child of Velora was born"
+        );
+        assert_eq!(
+            birth_words("Velora", 1, 12),
+            "A 12th child of Velora was born"
+        );
+        assert_eq!(
+            birth_words("Velora", 2, 1),
+            "A grandchild of Velora was born"
+        );
+        assert_eq!(
+            birth_words("Velora", 3, 4),
+            "A great-grandchild of Velora was born"
+        );
+        assert_eq!(
+            birth_words("Velora", 6, 1),
+            "A descendant of Velora was born"
         );
     }
 

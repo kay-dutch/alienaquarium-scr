@@ -1,8 +1,9 @@
 //! The showcase: which presets the screensaver plays, in what order, and
 //! how one gives way to the next.
 //!
-//! The pool is the creature finder's finds (category Found) and the
-//! owner's favourites among upstream's presets: big organisms with rich
+//! The pool is the creature finder's finds (category Found), aphid91's
+//! showcase (Classics) and the owner's favourites among Fluoddity-Web's
+//! presets: big organisms with rich
 //! detail, not small things in rows (`research_notes/creatures/` has the
 //! tiers and the reasons). It plays shuffled, a few minutes each; every
 //! preset starts from its initial conditions, so its world visibly grows,
@@ -23,7 +24,6 @@ pub const FAVOURITES: &[&str] = &[
     "Cellularity",
     "Tension",
     "Ecosystem3",
-    "PetriSpines2",
     "Flowers2",
     "Nodules3",
     "Krill",
@@ -94,8 +94,9 @@ pub const GIANTS: &[&str] = &[
     "Threads",
 ];
 
-/// The showcase pool among `presets`: every Found preset, then the
-/// favourites, the strong ones and the giants that are there, as indices.
+/// The showcase pool among `presets`: every Found and Classics preset, then
+/// the favourites, the strong ones and the giants that are there, as
+/// indices.
 pub fn pool(presets: &[Preset]) -> Vec<usize> {
     let named = |names: &[&str]| -> Vec<usize> {
         names
@@ -104,7 +105,7 @@ pub fn pool(presets: &[Preset]) -> Vec<usize> {
             .collect()
     };
     let mut pool: Vec<usize> = (0..presets.len())
-        .filter(|&i| presets[i].category == "Found")
+        .filter(|&i| matches!(presets[i].category.as_str(), "Found" | "Classics"))
         .collect();
     for i in named(FAVOURITES)
         .into_iter()
@@ -157,7 +158,8 @@ mod tests {
     fn the_pool_is_the_finds_and_the_favourites() {
         let presets = crate::preset::shipped();
         let pool = pool(&presets);
-        let found = presets.iter().filter(|p| p.category == "Found").count();
+        let whole = |p: &Preset| matches!(p.category.as_str(), "Found" | "Classics");
+        let found = presets.iter().filter(|p| whole(p)).count();
         // The lists overlap (a favourite can be a giant, a giant can be a
         // find): count distinct, not Found.
         let mut named: Vec<&str> = FAVOURITES
@@ -165,11 +167,7 @@ mod tests {
             .chain(STRONG)
             .chain(GIANTS)
             .copied()
-            .filter(|n| {
-                presets
-                    .iter()
-                    .any(|p| p.name == *n && p.category != "Found")
-            })
+            .filter(|n| presets.iter().any(|p| p.name == *n && !whole(p)))
             .collect();
         named.sort_unstable();
         named.dedup();

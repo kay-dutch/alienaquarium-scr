@@ -421,6 +421,7 @@ fn dump(
         // `--evolve`: lineages by cohort, from the preset's cohorts or
         // `--lineages` strong mutants.
         cell_types: cell_types(cli),
+        hue_tilt: cli.hue_tilt,
         evolve: cli.evolve.then_some(fluoddity_gpu::show::Evolve {
             lineages: cli.lineages,
             generation_seconds: cli.generation,
@@ -781,6 +782,7 @@ fn main() -> Result<()> {
                     headless: false,
                     tour,
                     cell_types: cell_types(&cli),
+                    hue_tilt: cli.hue_tilt,
                     evolve: evolving.then_some(fluoddity_gpu::show::Evolve {
                         lineages: None,
                         generation_seconds: fluoddity_gpu::show::GENERATION_SECONDS,

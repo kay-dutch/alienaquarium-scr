@@ -50,6 +50,10 @@ pub struct Birth {
     pub founder: usize,
     /// The dead slot's score, and the parent's.
     pub scores: (f32, f32),
+    /// Generations from the founder: 1 a child, 2 a grandchild...
+    pub depth: u32,
+    /// The founder's children so far, this one included (depth 1 only).
+    pub nth: u32,
 }
 
 /// The particles' positions, read back without stalling: a copy of the
@@ -157,6 +161,12 @@ pub struct Evolver {
     founders: Vec<usize>,
     /// The scoring round each slot was last born at (none: an original).
     born: Vec<Option<u64>>,
+    /// Each lineage's generations from its founder (0: the founder).
+    depth: Vec<u32>,
+    /// Each founder's children (depth 1) so far.
+    children: Vec<u32>,
+    /// The founders' names (`evolution::lineage_names`).
+    names: Vec<String>,
     /// Scoring rounds so far, and births so far.
     rounds: u64,
     generation: u64,
@@ -206,6 +216,9 @@ impl Evolver {
             configs,
             founders: (0..slots).collect(),
             born: vec![None; slots],
+            depth: vec![0; slots],
+            children: vec![0; slots],
+            names: evolution::lineage_names(seed, slots),
             rounds: 0,
             generation: 0,
             rng: Rng::new(seed),
@@ -221,6 +234,16 @@ impl Evolver {
     /// Births so far.
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// What `birth` is called: "A child of Velora was born", "A grandchild
+    /// of Velora was born"... (`evolution::birth_words`).
+    pub fn words(&self, birth: &Birth) -> String {
+        let name = self
+            .names
+            .get(birth.founder)
+            .map_or("A lineage", String::as_str);
+        evolution::birth_words(name, birth.depth, birth.nth)
     }
 
     /// One displayed frame has passed (after its work was submitted): ask
@@ -357,7 +380,13 @@ impl Evolver {
             seed,
             done: 0.0,
         });
-        self.founders[replacement.dead] = self.founders[replacement.parent];
+        let founder = self.founders[replacement.parent];
+        let depth = self.depth[replacement.parent] + 1;
+        if depth == 1 {
+            self.children[founder] += 1;
+        }
+        self.founders[replacement.dead] = founder;
+        self.depth[replacement.dead] = depth;
         self.born[replacement.dead] = Some(self.rounds);
         self.generation += 1;
         let birth = Birth {
@@ -366,6 +395,8 @@ impl Evolver {
             parent: replacement.parent,
             founder: self.founders[replacement.parent],
             scores: (self.verdicts[replacement.dead].score, verdict.score),
+            depth,
+            nth: self.children[founder],
         };
         tracing::info!(
             generation = birth.generation,

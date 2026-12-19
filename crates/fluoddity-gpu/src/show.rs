@@ -72,7 +72,14 @@ pub struct ShowOptions {
     pub evolve: Option<Evolve>,
     /// Cell types (multicellular bodies); one type: upstream's worlds.
     pub cell_types: fluoddity_core::celltypes::CellTypes,
+    /// The hue tilt: colours drift this many turns either way across the
+    /// desk, so their bands lie along the rising diagonal; 0 off.
+    pub hue_tilt: f32,
 }
+
+/// The show's hue tilt (the owner: colours should gently follow the rising
+/// diagonal).
+pub const HUE_TILT: f32 = 0.1;
 
 /// How worlds evolve (`fluoddity_core::evolution`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,8 +93,7 @@ pub struct Evolve {
     pub seed: u64,
 }
 
-/// A birth's caption, and how long it shows (fades included).
-const BIRTH_CAPTION: &str = "A new lineage";
+/// How long a birth's caption shows (fades included).
 const BIRTH_CAPTION_SECONDS: f64 = 3.0;
 
 /// Seconds per generation in the show.
@@ -148,6 +154,7 @@ impl ShowOptions {
             tour,
             evolve,
             cell_types: fluoddity_core::celltypes::CellTypes::default(),
+            hue_tilt: HUE_TILT,
         }
     }
 }
@@ -580,6 +587,7 @@ impl Show {
             .zip(views)
             .filter_map(|(o, view)| {
                 o.display.palette.clone_from(&self.palette);
+                o.display.hue_tilt = self.options.hue_tilt;
                 o.display.page_turn = turn;
                 let mine = o.index == reference;
                 o.display.set_caption(caption.filter(|_| mine).map(|c| c.0));
@@ -606,10 +614,11 @@ impl Show {
         let birth = self.evolve(gpu);
         if let Some(b) = birth
             && self.options.title.is_some()
+            && let Some(words) = self.evolver.as_ref().map(|e| e.words(&b))
         {
             // Over the world's name, if it still shows.
             self.captions.cut_in(
-                Caption::world(BIRTH_CAPTION, &format!("generation {}", b.generation)),
+                Caption::world(&words, &format!("generation {}", b.generation)),
                 self.time,
                 BIRTH_CAPTION_SECONDS,
             );

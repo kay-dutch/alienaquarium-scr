@@ -1,7 +1,8 @@
 //! Embeds the presets: `presets/<category>/<name>.json` becomes an entry
-//! of `PRESET_FILES` in `OUT_DIR/presets.rs`: upstream's Core, then its
-//! Archive (Fluoddity-Web's menu order), then Found (the creature finder's
-//! finds), each sorted by name.
+//! of `PRESET_FILES` in `OUT_DIR/presets.rs`: Fluoddity-Web's Core, then
+//! its Archive (its menu order), then Classics (Fluoddity-Core's page, as
+//! published: format v7), then Found (the creature finder's finds), each
+//! sorted by name.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -11,7 +12,7 @@ fn main() {
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("presets");
     println!("cargo::rerun-if-changed=presets");
     let mut list = String::new();
-    for category in ["Core", "Archive", "Found"] {
+    for category in ["Core", "Archive", "Classics", "Found"] {
         let dir = root.join(category);
         println!("cargo::rerun-if-changed={}", dir.display());
         let mut names: Vec<String> = fs::read_dir(&dir)

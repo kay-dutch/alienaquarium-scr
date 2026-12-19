@@ -197,6 +197,8 @@ pub struct Display {
     /// The colours particles are drawn in; none: the HSV wheel (upstream's
     /// rainbow).
     pub palette: Option<fluoddity_core::palette::Palette>,
+    /// Ours: the hue tilt (turns either way across the desk; 0 off).
+    pub hue_tilt: f32,
     size: [u32; 2],
     /// Ours: pixels rendered past each edge (the glow's reach).
     margin: u32,
@@ -653,6 +655,7 @@ impl Display {
             queue: queue.clone(),
             mode: Mode::Particles,
             palette: None,
+            hue_tilt: 0.0,
             size,
             margin,
             hdr,
@@ -745,7 +748,7 @@ impl Display {
         self.queue.write_buffer(
             &self.brush_uniforms,
             0,
-            &d::pack_cam_brush(view, config, slots, self.palette.as_ref()),
+            &d::pack_cam_brush(view, config, slots, self.palette.as_ref(), self.hue_tilt),
         );
         self.queue
             .write_buffer(&self.accum_uniforms, 0, &d::pack_accumulate(samples));

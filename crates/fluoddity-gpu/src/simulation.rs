@@ -919,7 +919,7 @@ impl Simulation {
             });
             rebuild = true;
         }
-        if (cohort_of.len() * 4) as u64 != self.cohort_of.size() {
+        if (cohort_of.len() * 8) as u64 != self.cohort_of.size() {
             self.cohort_of = cohort_buffer(&self.device, cohort_of.len());
             rebuild = true;
         }
@@ -929,7 +929,13 @@ impl Simulation {
         self.slot_count = slots.len() as u32;
         // Lands before the next submit's passes, as upstream's writeBuffer.
         self.queue.write_buffer(&self.configs, 0, &bytes);
-        let cohorts: Vec<u8> = cohort_of.iter().flat_map(|c| c.to_le_bytes()).collect();
+        // Each slot's cohort and whether it mutates the retired way.
+        let cohorts: Vec<u8> = cohort_of
+            .iter()
+            .zip(&slots)
+            .flat_map(|(c, s)| [*c, f32::from(u8::from(s.mutation_v1))])
+            .flat_map(f32::to_le_bytes)
+            .collect();
         self.queue.write_buffer(&self.cohort_of, 0, &cohorts);
         self.slots = slots;
         self.rules_dirty = true;
@@ -1065,11 +1071,12 @@ impl Simulation {
     }
 }
 
-/// A storage buffer for `count` slots' cohorts (one float each).
+/// A storage buffer for `count` slots' cohorts and retired-mutation flags
+/// (two floats each).
 fn cohort_buffer(device: &wgpu::Device, count: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cohort of each slot"),
-        size: (count.max(1) * 4) as u64,
+        size: (count.max(1) * 8) as u64,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })

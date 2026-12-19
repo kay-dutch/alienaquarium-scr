@@ -117,6 +117,12 @@ pub struct SimulationConfig {
     pub radial_gravity: bool,
     /// How heavily this population's trails count against others'.
     pub trail_weight: f64,
+    /// Ours: each cohort's rule is mutated the retired way (desktop
+    /// Fluoddity's, one draw stretching each frequency vec4: Fluoddity-Web's
+    /// `mutationV1.ts`), as the format-v7 presets expect ([`crate::v7`]).
+    /// Not in the GPU record: the rule bake reads it beside each slot's
+    /// cohort.
+    pub mutation_v1: bool,
     /// The Fourier rule, [`RULE_FLOATS`] floats.
     pub rule: Vec<f64>,
 }

@@ -16,8 +16,10 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
 
 <sub>AnemoneMeadow: flower discs trailing filaments among small jellies.</sub>
 
-- **186 worlds**: Fluoddity's 131 presets and 55 more found by a search
-  over its rules, among them ecosystems where two species share one
+- **216 worlds**: Fluoddity-Web's 131 presets, the 12 aphid91 shows on
+  [Fluoddity-Core's page](https://aphid91.github.io/Fluoddity-Core/)
+  (Hungry Hungry Hippos, Bubbles, Cilia...), and 73 more found by a search
+  over the rules, among them ecosystems where two species share one
   world.
 - **One world across every monitor**: the screens show their own parts
   of a single simulation that covers the whole desktop. A large single
@@ -60,7 +62,7 @@ The Options button on macOS, Settings in Windows' Screen Saver Settings:
 
 | | |
 |---|---|
-| **Play** | **Best** (the finds, the favourites and the giants, shuffled), **Showcase** (the same as a quick tour, about ten seconds each), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
+| **Play** | **Best** (the finds, aphid91's classics, the favourites and the giants, shuffled), **Showcase** (the same as a quick tour, about ten seconds each), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
 | **Each world** | 1, 2, 3, 5 or 10 minutes (giants get twice as long). |
 | **Colours** | Animal palettes, random palettes or the rainbow. |
 | **Framing** | Where the bodies are placed: on the rising diagonal's thirds, the falling diagonal's, any third, or not moved. |
@@ -105,6 +107,8 @@ particles, Esc or `q` quits. As a screen saver any input ends it.
   **[Fluoddity-Web](https://github.com/aphid91/Fluoddity-Web)** by Jesse
   Gelders (MIT License): the simulation and display shaders, the 131
   presets, and the logic this project ports to Rust.
+- **[Fluoddity-Core](https://github.com/aphid91/Fluoddity-Core)** by
+  aphid91 (MIT License): the presets of its page, played as Classics.
 - **[Cinzel](https://github.com/NDISCOVER/Cinzel)** by Natanael Gama and
   the Cinzel Project Authors (SIL Open Font License 1.1): the subtitles.
 - The screen saver shell (windows, input, priorities, the Windows `.scr`

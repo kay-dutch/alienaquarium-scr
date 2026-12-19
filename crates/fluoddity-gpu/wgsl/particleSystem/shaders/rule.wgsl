@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/rule.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Unchanged.
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/particleSystem/shaders/rule.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (the retired mutation, for format-v7 presets).
 // ============================================================================
 // rule.wgsl -- how an entity's Rule is derived, and THE ONLY COPY of that.
 //
@@ -170,4 +170,29 @@ fn derive_entity_rule(rule_in: Rule, cohort: f32, config: ConfigData) -> Rule {
 
     // Each cohort gets a random mutation.
     return mutate_rule(rule_in, cfg_mutation_scale(config), rule_seed);
+}
+
+// fluoddity-scr: the retired mutation, for presets of format v7 (desktop
+// Fluoddity's, which Fluoddity-Core's page plays: its entity_update.frag
+// `mutate_rule`, and Fluoddity-Web's mutationV1.ts). The amplitudes as
+// above; each frequency vec4 is stretched by ONE draw, 1 +/- amount/4 (the
+// `.x` of the four above). The page has no generated-rule branch: it
+// always mutates.
+fn mutate_rule_v1(current_rule: Rule, amount: f32, cohort: f32) -> Rule {
+    var rule = current_rule;
+    let seed = hash(rule.centers[4].frequency.xy
+                    + rule.centers[7].amplitude.yx
+                    + rule.centers[1].frequency.zw) + cohort;
+    for (var i = 0; i < 10; i++) {
+        let amp_mutation = amount * (-1.0 + 2.0 * hash4(-0.5 + vec2f(-f32(i) + seed, f32(i))));
+        rule.centers[i].amplitude += amp_mutation;
+        rule.centers[i].frequency *= 1.0 + amount * 0.5 * (hash(vec2f(seed, f32(i))) - 0.5);
+    }
+    return rule;
+}
+
+// fluoddity-scr: derive_entity_rule with the retired mutation.
+fn derive_entity_rule_v1(rule_in: Rule, cohort: f32, config: ConfigData) -> Rule {
+    let rule_seed = cfg_mutation_seed(config) + floor(cohort);
+    return mutate_rule_v1(rule_in, cfg_mutation_scale(config), rule_seed);
 }

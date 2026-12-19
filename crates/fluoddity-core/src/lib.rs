@@ -21,6 +21,7 @@ pub mod showcase;
 pub mod sizing;
 pub mod slots;
 pub mod subtitles;
+pub mod v7;
 
 #[cfg(test)]
 mod fixture {

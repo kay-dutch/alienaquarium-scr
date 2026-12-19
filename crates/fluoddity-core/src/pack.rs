@@ -145,6 +145,7 @@ pub fn read_config_record(record: &[u8]) -> SimulationConfig {
         gravity_trails: f(lane::MISC3 + 1),
         color_offset: f(lane::MISC3 + 2),
         trail_weight: f(lane::MISC3 + 3),
+        mutation_v1: false,
     }
 }
 
@@ -304,6 +305,7 @@ mod tests {
             sensor_distance_jitter: f("sensorDistanceJitter"),
             radial_gravity: r["radialGravity"].as_bool().unwrap(),
             trail_weight: 1.0,
+            mutation_v1: false,
             rule: r["rule"]
                 .as_array()
                 .unwrap()

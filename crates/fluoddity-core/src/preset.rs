@@ -2,8 +2,8 @@
 //! (`src/config/persistence.ts::fromDocument`) and the 131 files it ships,
 //! embedded.
 //!
-//! Only version 9 is read: every shipped file is v9, and v8 needs the
-//! retired mutation (`mutationV1.ts`) to migrate.
+//! Version 9 is read, and version 7 (desktop Fluoddity's, [`crate::v7`]);
+//! v8 is not (no file of ours is v8).
 
 use crate::config::{Boundary, InitialConditions, SimulationConfig, WorldSettings};
 use serde_json::{Map, Value};
@@ -41,8 +41,9 @@ pub struct SavedConfig {
 /// A preset: shipped, or read from a file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
-    /// Its menu: "Core" or "Archive" (upstream's), "Found" (the creature
-    /// finder's, shipped or read from a file).
+    /// Its menu: "Core" or "Archive" (Fluoddity-Web's), "Classics"
+    /// (aphid91's showcase on Fluoddity-Core's page, format v7), "Found"
+    /// (the creature finder's, shipped or read from a file).
     pub category: String,
     /// Its name (the file's stem).
     pub name: String,
@@ -50,8 +51,9 @@ pub struct Preset {
     pub saved: SavedConfig,
 }
 
-/// Every shipped preset: Core, Archive (upstream's), then Found (the
-/// creature finder's), each by name.
+/// Every shipped preset: Core, Archive (Fluoddity-Web's), Classics
+/// (Fluoddity-Core's page), then Found (the creature finder's), each by
+/// name.
 ///
 /// # Panics
 /// If a shipped file does not read, which the tests rule out.
@@ -94,7 +96,7 @@ pub fn read_dir(dir: &std::path::Path) -> Result<Vec<Preset>, PresetError> {
 /// `saved` as a v9 document (`toDocument`).
 pub fn to_document(saved: &SavedConfig) -> Value {
     let config = |c: &SimulationConfig| {
-        serde_json::json!({
+        let mut doc = serde_json::json!({
             "rule": c.rule,
             "sensor": {
                 "gain": c.sensor_gain,
@@ -132,7 +134,11 @@ pub fn to_document(saved: &SavedConfig) -> Value {
                 "color_offset": c.color_offset,
                 "trail_weight": c.trail_weight,
             },
-        })
+        });
+        if c.mutation_v1 {
+            doc["mutation_v1"] = Value::Bool(true);
+        }
+        doc
     };
     let mut doc = serde_json::json!({
         "version": FORMAT_VERSION,
@@ -184,6 +190,9 @@ pub fn from_document(data: &Value, where_: &str) -> Result<SavedConfig, PresetEr
         .as_object()
         .ok_or_else(|| err("not a JSON object".into()))?;
     let version = raw.get("version").and_then(Value::as_i64);
+    if version == Some(crate::v7::FORMAT_VERSION) {
+        return crate::v7::from_document(data, where_);
+    }
     if version != Some(FORMAT_VERSION) {
         return Err(err(format!(
             "unrecognized config version {}; expected {FORMAT_VERSION}",
@@ -288,6 +297,8 @@ fn config_from_document(
         gravity_trails: num_or(&misc3, "gravity_trails", 0.0, where_)?,
         color_offset: num_or(&misc3, "color_offset", 0.0, where_)?,
         trail_weight: num_or(&misc3, "trail_weight", 1.0, where_)?,
+        // Ours, optional (upstream's files have none and write none).
+        mutation_v1: bool_or(raw, "mutation_v1", false, where_)?,
         rule,
     })
 }
@@ -393,9 +404,13 @@ mod tests {
     #[test]
     fn every_shipped_preset_reads() {
         let presets = shipped();
-        assert_eq!(presets.len(), 204);
+        assert_eq!(presets.len(), 216);
         assert_eq!(presets.iter().filter(|p| p.category == "Core").count(), 22);
         assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 73);
+        assert_eq!(
+            presets.iter().filter(|p| p.category == "Classics").count(),
+            12
+        );
         // Names are unique (they are how presets are chosen).
         let mut names: Vec<String> = presets.iter().map(|p| p.name.to_lowercase()).collect();
         names.sort();

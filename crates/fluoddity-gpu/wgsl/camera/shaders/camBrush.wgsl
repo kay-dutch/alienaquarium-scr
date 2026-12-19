@@ -1,4 +1,4 @@
-// fluoddity-scr: Fluoddity-Web 54ae1f4, src/camera/shaders/camBrush.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (palettes, framing).
+// fluoddity-scr: Fluoddity-Web 54ae1f4, src/camera/shaders/camBrush.wgsl (MIT, Copyright (c) 2026 Jesse Gelders). Changed where marked `fluoddity-scr:` (palettes, framing, hue tilt).
 // Particle-cam: one instanced quad per entity, drawn straight to the screen.
 // A port of `camera/shaders/cam_brush.vert` + `cam_brush.frag`, joined into one
 // module because a WebGPU pipeline takes both stages from one place.
@@ -35,7 +35,7 @@ const MODE_SWATCH: i32   = 2;
 
 struct CamBrushUniforms {
     canvas_res : vec4f,   // xy: canvas size   zw: window size
-    camera     : vec4f,   // xy: pan   z: zoom   w: reserved
+    camera     : vec4f,   // xy: pan   z: zoom   w: fluoddity-scr: hue tilt (turns)
     // x: sprite_size   y: particle_alpha
     // zw: fluoddity-scr: the framing shift (world units), 0 = none
     //
@@ -351,6 +351,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
                             in.col_params.y * COHORT_COLOR_CONSTANT,
                             mode == MODE_COHORT);
         hue = ab.x * signal + ab.y;
+        // fluoddity-scr: the hue tilt. Colours drift gently across the desk
+        // from top left to bottom right, so bands of one colour lie along
+        // the rising diagonal (bottom left to top right). From where the
+        // particle is drawn (after the framing's shift), over the whole
+        // world: up to `camera.w` turns either way at the corners.
+        let e = world_half_extent_from_res(u.canvas_res.xy);
+        let p = in.pos_vel.xy;
+        hue += u.camera.w * 0.5 * (p.x / e.x - p.y / e.y);
     }
 
     // THE COHORT HIGHLIGHT. `col_params.y` is floor(cohort)

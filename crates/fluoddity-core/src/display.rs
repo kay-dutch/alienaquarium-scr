@@ -196,10 +196,13 @@ pub fn pack_cam_brush(
     config: &SimulationConfig,
     slots: &[SimulationConfig],
     palette: Option<&crate::palette::Palette>,
+    hue_tilt: f32,
 ) -> Vec<u8> {
     let mut bytes = vec![0; CAM_BRUSH_UNIFORM_SIZE];
     let mut f = Floats(&mut bytes);
     view.write(&mut f);
+    // Ours: the hue tilt in `camera.w` (`camBrush.wgsl`), turns.
+    f.f(7, hue_tilt);
     f.f(8, SPRITE_SIZE);
     f.f(9, PARTICLE_ALPHA);
     // Ours: the framing shift in `sprite.zw`.
@@ -462,14 +465,14 @@ mod tests {
         config.color_by_cohort = true;
         config.color_sensitivity = 0.25;
         config.color_offset = 0.5;
-        let b = pack_cam_brush(&view, &config, &[], None);
-        let sb = pack_cam_brush(&shifted, &config, &[], None);
+        let b = pack_cam_brush(&view, &config, &[], None, 0.0);
+        let sb = pack_cam_brush(&shifted, &config, &[], None, 0.0);
         assert_eq!(floats(&sb)[10..12], [0.5, -0.25]);
         assert_eq!(floats(&b)[10..12], [0.0, 0.0]);
         assert_eq!(b.len(), CAM_BRUSH_UNIFORM_SIZE);
         assert_eq!(b[56..60], 0i32.to_le_bytes(), "no palette: the wheel");
         let palette = crate::palette::Palette::random(3);
-        let p = pack_cam_brush(&view, &config, &[], Some(&palette));
+        let p = pack_cam_brush(&view, &config, &[], Some(&palette), 0.0);
         assert_eq!(p[56..60], (palette.stops.len() as i32).to_le_bytes());
         let pf = floats(&p);
         assert_eq!(pf[15], palette.edge);
@@ -495,8 +498,12 @@ mod tests {
             &config,
             &[config.clone(), other],
             None,
+            0.1,
         ));
         assert_eq!([m[19], m[23], m[16 + 39 * 4 + 3]], [0.5, 0.75, 0.75]);
+        // The hue tilt rides camera.w; off, it is zero (upstream's lane).
+        assert_eq!(m[7], 0.1);
+        assert_eq!(f[7], 0.0);
         assert_eq!(f[172..176], [0.0, 0.0, 0.25, 0.5], "the last swatch");
 
         assert_eq!(floats(&pack_accumulate(4))[0], 0.25);

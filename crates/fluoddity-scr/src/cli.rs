@@ -186,6 +186,11 @@ pub struct Cli {
     )]
     pub at: Vec<f64>,
 
+    /// The hue tilt: colours drift this many turns either way across the
+    /// desk, so bands of one colour lie along the rising diagonal (0: off).
+    #[arg(long, default_value_t = fluoddity_gpu::show::HUE_TILT, value_name = "TURNS")]
+    pub hue_tilt: f32,
+
     /// No captions (the name at the start, each world's as it begins).
     #[arg(long)]
     pub no_subtitles: bool,
