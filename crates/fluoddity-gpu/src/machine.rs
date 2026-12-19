@@ -16,8 +16,9 @@ pub const BUSY: f64 = 0.35;
 pub struct Machine {
     checked: Option<Instant>,
     constrained: bool,
-    /// Windows: idle and total processor time at the last check.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// Idle and total processor time at the last check (Windows and
+    /// macOS).
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     cpu: Option<(u64, u64)>,
 }
 
@@ -72,14 +73,26 @@ mod platform {
         ) -> u8;
     }
 
+    // Ours: processor time from the kernel's tick counters, where Matrix
+    // Dreams read the load average. macOS counts waiting threads in the
+    // load average: a quiet Mac (82 % idle) read 7.2 on 8 cores, "busy",
+    // and Auto never reached 60.
     unsafe extern "C" {
-        fn getloadavg(loadavg: *mut f64, nelem: i32) -> i32;
+        static mach_task_self_: u32;
+        fn mach_host_self() -> u32;
+        fn host_statistics(host: u32, flavor: i32, info: *mut u32, count: *mut u32) -> i32;
+        fn mach_port_deallocate(task: u32, name: u32) -> i32;
     }
+
+    /// `HOST_CPU_LOAD_INFO`: ticks in user, system, idle and nice.
+    const HOST_CPU_LOAD_INFO: i32 = 3;
+    /// `CPU_STATE_IDLE`.
+    const IDLE: usize = 2;
 
     /// `kCFStringEncodingUTF8`.
     const UTF8: u32 = 0x0800_0100;
 
-    pub(super) fn reason(_machine: &mut Machine) -> Option<&'static str> {
+    pub(super) fn reason(machine: &mut Machine) -> Option<&'static str> {
         let info = NSProcessInfo::processInfo();
         if info.isLowPowerModeEnabled() {
             return Some("low power mode");
@@ -90,7 +103,7 @@ mod platform {
         if on_battery() {
             return Some("on battery");
         }
-        if load_share() > BUSY {
+        if busy_share(machine) > BUSY {
             return Some("busy");
         }
         None
@@ -115,13 +128,31 @@ mod platform {
         }
     }
 
-    /// The last minute's load average over the processors.
-    fn load_share() -> f64 {
-        let mut load = [0.0f64; 3];
-        // SAFETY: room for the three values asked for.
-        let n = unsafe { getloadavg(load.as_mut_ptr(), 3) };
-        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
-        if n < 1 { 0.0 } else { load[0] / cores }
+    /// Share of processor time in use since the last check (0 at the
+    /// first).
+    fn busy_share(machine: &mut Machine) -> f64 {
+        let mut ticks = [0u32; 4];
+        let mut count = ticks.len() as u32;
+        // SAFETY: `ticks` has room for the `count` integers asked for; the
+        // host port is a send right we own and give back after the call.
+        let ok = unsafe {
+            let host = mach_host_self();
+            let r = host_statistics(host, HOST_CPU_LOAD_INFO, ticks.as_mut_ptr(), &mut count);
+            mach_port_deallocate(mach_task_self_, host);
+            r == 0
+        };
+        if !ok {
+            return 0.0;
+        }
+        let idle = u64::from(ticks[IDLE]);
+        let total: u64 = ticks.iter().map(|&t| u64::from(t)).sum();
+        let share = match machine.cpu.replace((idle, total)) {
+            Some((idle0, total0)) if total > total0 => {
+                1.0 - idle.saturating_sub(idle0) as f64 / (total - total0) as f64
+            }
+            _ => 0.0,
+        };
+        share.clamp(0.0, 1.0)
     }
 }
 
