@@ -216,6 +216,11 @@ pub struct Cli {
     #[arg(long, default_value_t = 20.0, value_name = "SECS")]
     pub generation: f64,
 
+    /// With --evolve: how far the worst lineage must trail the best for a
+    /// birth (the show's 0.25; the tour's evolution chapters use 0.08).
+    #[arg(long, value_name = "SCORE")]
+    pub gap: Option<f32>,
+
     /// Other species to put in each preset's world (names, any case):
     /// they share it, the preset's world settings lead.
     #[arg(long, value_delimiter = ',', value_name = "NAME,...")]

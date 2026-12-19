@@ -113,6 +113,10 @@ pub enum LookChoice {
 /// Lineages a world needs to evolve (`Play::Evolution`).
 pub const EVOLUTION_LINEAGES: usize = 8;
 
+/// Where the showcase's evolution chapters fall in its tour: the 4th and
+/// the 16th world (a demo shows a birth early, and again later).
+pub const CHAPTERS: [usize; 2] = [3, 15];
+
 /// The lineages of `preset`'s world: its cohorts, all species counted.
 fn lineages(preset: &Preset) -> usize {
     preset
@@ -200,8 +204,8 @@ impl Play {
     }
 
     /// The order it plays in, from `seed`: one preset as it is; the
-    /// showcase the best shuffled, then the rest shuffled; the others
-    /// shuffled.
+    /// showcase the best shuffled, then the rest shuffled, with a zoo that
+    /// can evolve moved to each of [`CHAPTERS`]; the others shuffled.
     pub fn order(&self, presets: &[Preset], seed: u64) -> Vec<usize> {
         use crate::showcase::shuffled;
         match self {
@@ -211,9 +215,34 @@ impl Play {
                 let rest = (0..presets.len()).filter(|i| !best.contains(i)).collect();
                 let mut order = shuffled(best, seed);
                 order.extend(shuffled(rest, seed.wrapping_add(1)));
+                // The evolution chapters: the next zoo from each place on
+                // is brought forward to it.
+                let zoo = |i: usize| lineages(&presets[i]) >= EVOLUTION_LINEAGES;
+                for at in CHAPTERS {
+                    if let Some(from) = (at..order.len()).find(|&k| zoo(order[k])) {
+                        order.swap(at, from);
+                    }
+                }
                 order
             }
             _ => shuffled(self.pool(presets), seed),
+        }
+    }
+
+    /// The places in `order` (as [`Play::order`] made it) whose worlds
+    /// evolve: the showcase's chapters (where a zoo could be placed);
+    /// nothing elsewhere (Evolution evolves every world on its own).
+    pub fn chapters(&self, order: &[usize], presets: &[Preset]) -> Vec<usize> {
+        match self {
+            Play::Showcase => CHAPTERS
+                .into_iter()
+                .filter(|&at| {
+                    order
+                        .get(at)
+                        .is_some_and(|&i| lineages(&presets[i]) >= EVOLUTION_LINEAGES)
+                })
+                .collect(),
+            _ => Vec::new(),
         }
     }
 }
@@ -560,6 +589,14 @@ mod tests {
         let presets = crate::preset::shipped();
         assert_eq!(Play::parse("Showcase", &presets), Play::Showcase);
         assert_eq!(Play::parse("best", &presets), Play::Best);
+        // The showcase's chapters: zoos that can evolve, at their places.
+        let tour = Play::Showcase.order(&presets, 5);
+        let chapters = Play::Showcase.chapters(&tour, &presets);
+        assert_eq!(chapters, CHAPTERS);
+        for at in chapters {
+            assert!(lineages(&presets[tour[at]]) >= EVOLUTION_LINEAGES);
+        }
+        assert!(Play::Best.chapters(&tour, &presets).is_empty());
         // The showcase is everything, the best first.
         let best = Play::Best.pool(&presets);
         let tour = Play::Showcase.order(&presets, 3);

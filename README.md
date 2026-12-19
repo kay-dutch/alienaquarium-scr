@@ -62,7 +62,7 @@ The Options button on macOS, Settings in Windows' Screen Saver Settings:
 
 | | |
 |---|---|
-| **Play** | **Best** (the finds, aphid91's classics, the favourites and the giants, shuffled), **Showcase** (every world as a quick tour, about ten seconds each, the best first), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
+| **Play** | **Showcase** (every world as a quick tour, about ten seconds each, the best first), **Best** (the finds, aphid91's classics, the favourites and the giants, shuffled), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
 | **Each world** | 1, 2, 3, 5 or 10 minutes (giants get twice as long). |
 | **Colours** | Animal palettes, random palettes or the rainbow. |
 | **Framing** | Where the bodies are placed: on the rising diagonal's thirds, the falling diagonal's, any third, or not moved. |

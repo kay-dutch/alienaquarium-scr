@@ -419,6 +419,7 @@ fn dump(
         texel: cli.tool_texel(),
         headless: true,
         tour: None,
+        chapters: Vec::new(),
         // `--evolve`: lineages by cohort, from the preset's cohorts or
         // `--lineages` strong mutants.
         cell_types: cell_types(cli),
@@ -426,6 +427,9 @@ fn dump(
         evolve: cli.evolve.then_some(fluoddity_gpu::show::Evolve {
             lineages: cli.lineages,
             generation_seconds: cli.generation,
+            gap: cli
+                .gap
+                .unwrap_or(fluoddity_core::evolution::Policy::default().gap),
             seed: cli.seed,
         }),
     });
@@ -727,7 +731,7 @@ fn main() -> Result<()> {
                 || (cli.only.is_none()
                     && cli.preset.is_none()
                     && Play::parse(&settings.play, &presets) == Play::Evolution);
-            let (presets, index, interval, tour) = match (&cli.only, &cli.preset) {
+            let (presets, index, interval, tour, chapters) = match (&cli.only, &cli.preset) {
                 (Some(names), _) => {
                     let chosen = names
                         .iter()
@@ -743,9 +747,9 @@ fn main() -> Result<()> {
                         .iter()
                         .position(|p| p.name.eq_ignore_ascii_case(wanted))
                         .unwrap_or(0);
-                    (chosen, at, interval, None)
+                    (chosen, at, interval, None, Vec::new())
                 }
-                (None, Some(_)) => (vec![presets[index].clone()], 0, None, None),
+                (None, Some(_)) => (vec![presets[index].clone()], 0, None, None, Vec::new()),
                 (None, None) => {
                     let play = Play::parse(&settings.play, &presets);
                     if let Play::One(_) = play {
@@ -754,7 +758,7 @@ fn main() -> Result<()> {
                             .iter()
                             .map(|&i| presets[i].clone())
                             .collect();
-                        (playlist, 0, None, None)
+                        (playlist, 0, None, None, Vec::new())
                     } else {
                         let seed = clock_seed();
                         let order = play.order(&presets, seed);
@@ -762,7 +766,9 @@ fn main() -> Result<()> {
                         let playlist = order.iter().map(|&i| presets[i].clone()).collect();
                         // The showcase: a quick tour, not the interval.
                         let tour = (play == Play::Showcase).then_some(seed);
-                        (playlist, 0, interval, tour)
+                        // ...with its evolution chapters.
+                        let chapters = play.chapters(&order, &presets);
+                        (playlist, 0, interval, tour, chapters)
                     }
                 }
             };
@@ -797,11 +803,13 @@ fn main() -> Result<()> {
                     texel: cli.texel.unwrap_or_else(|| settings.points_per_texel()),
                     headless: false,
                     tour,
+                    chapters,
                     cell_types: cell_types(&cli),
                     hue_tilt: cli.hue_tilt,
                     evolve: evolving.then_some(fluoddity_gpu::show::Evolve {
                         lineages: None,
                         generation_seconds: fluoddity_gpu::show::GENERATION_SECONDS,
+                        gap: fluoddity_core::evolution::Policy::default().gap,
                         seed: clock_seed(),
                     }),
                 },

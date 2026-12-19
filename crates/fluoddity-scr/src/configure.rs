@@ -62,8 +62,8 @@ const NAME: &str = "Alien Aquarium";
 /// The collections the Play list offers before the worlds: their titles
 /// and their `play` values (as the macOS sheet has them).
 const COLLECTIONS: [(&str, &str); 6] = [
-    ("Best", "best"),
     ("Showcase (a quick tour of all, the best first)", "showcase"),
+    ("Best", "best"),
     ("Evolution", "evolution"),
     ("Giants", "giants"),
     ("Finds", "finds"),

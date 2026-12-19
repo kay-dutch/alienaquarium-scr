@@ -75,6 +75,10 @@ pub struct ShowOptions {
     pub tour: Option<u64>,
     /// Every world evolves (lineages by cohort), so.
     pub evolve: Option<Evolve>,
+    /// The tour's evolution chapters: these places in `presets` evolve
+    /// (generations of [`CHAPTER_GENERATION_SECONDS`]) for
+    /// [`CHAPTER_SECONDS`] instead of a tour slot, so a demo shows births.
+    pub chapters: Vec<usize>,
     /// Cell types (multicellular bodies); one type: upstream's worlds.
     pub cell_types: fluoddity_core::celltypes::CellTypes,
     /// The hue tilt: colours drift this many turns either way across the
@@ -94,6 +98,9 @@ pub struct Evolve {
     pub lineages: Option<usize>,
     /// Seconds per generation.
     pub generation_seconds: f64,
+    /// How far the worst lineage must trail the best for a birth
+    /// (`Policy::gap`).
+    pub gap: f32,
     /// Children's mutations are drawn from this.
     pub seed: u64,
 }
@@ -103,6 +110,18 @@ const BIRTH_CAPTION_SECONDS: f64 = 3.0;
 
 /// Seconds per generation in the show.
 pub const GENERATION_SECONDS: f64 = 20.0;
+
+/// How long an evolution chapter of the tour plays, in seconds.
+pub const CHAPTER_SECONDS: f64 = 60.0;
+
+/// Seconds per generation in a chapter: quick, so a minute holds a birth
+/// or two.
+pub const CHAPTER_GENERATION_SECONDS: f64 = 12.0;
+
+/// A chapter's birth threshold: low, since its zoo's lineages may all
+/// score low (Veinwork's best was 0.12-0.22: at the show's 0.25 nothing
+/// was ever born there).
+pub const CHAPTER_GAP: f32 = 0.08;
 
 /// How long each world plays in the tour, at least and at most (the
 /// owner: 5-7 seconds, then "10 or 12 seconds").
@@ -130,9 +149,11 @@ impl ShowOptions {
             _ => Some(Duration::from_secs(u64::from(settings.interval) * 60)),
         };
         let tour = (play == Play::Showcase).then_some(seed);
+        let chapters = play.chapters(&order, presets);
         let evolve = (play == Play::Evolution).then_some(Evolve {
             lineages: None,
             generation_seconds: GENERATION_SECONDS,
+            gap: Policy::default().gap,
             seed,
         });
         let fps = fluoddity_core::pace::nominal_fps(settings.fps);
@@ -157,6 +178,7 @@ impl ShowOptions {
             headless: false,
             tour,
             evolve,
+            chapters,
             cell_types: fluoddity_core::celltypes::CellTypes::default(),
             hue_tilt: HUE_TILT,
         }
@@ -164,11 +186,11 @@ impl ShowOptions {
 }
 
 /// A world's caption: its name, and in brackets its technical name, or
-/// "evolving" when the show evolves its worlds.
-fn world_caption(options: &ShowOptions, preset: &Preset, with: &[&Preset]) -> Caption {
+/// "evolving" when it evolves.
+fn world_caption(evolving: bool, preset: &Preset, with: &[&Preset]) -> Caption {
     let caption = subtitles::of_world(preset, with);
-    match (options.evolve, caption.runs.first()) {
-        (Some(_), Some(name)) => Caption::world(&name.text, "evolving"),
+    match (evolving, caption.runs.first()) {
+        (true, Some(name)) => Caption::world(&name.text, "evolving"),
         _ => caption,
     }
 }
@@ -244,7 +266,11 @@ impl Show {
             captions.show(Caption::title(name, version), 0.0, subtitles::TITLE_SECONDS);
             let with: Vec<&Preset> = options.with.iter().collect();
             captions.show(
-                world_caption(&options, &options.presets[preset], &with),
+                world_caption(
+                    options.evolve.is_some() || options.chapters.contains(&preset),
+                    &options.presets[preset],
+                    &with,
+                ),
                 0.0,
                 subtitles::WORLD_SECONDS,
             );
@@ -358,7 +384,7 @@ impl Show {
     /// after the world's first frame (it reads the baked rules).
     fn begin_evolution(&mut self) {
         self.evolver = None;
-        let Some(evolve) = self.options.evolve else {
+        let Some(evolve) = self.evolution() else {
             return;
         };
 
@@ -370,6 +396,24 @@ impl Show {
             simulation.set_species(&species, lead.saved.world);
         }
         self.evolve_due = true;
+    }
+
+    /// Whether the world playing is one of the tour's evolution chapters.
+    fn chapter(&self) -> bool {
+        self.options.chapters.contains(&self.preset)
+    }
+
+    /// How the world playing evolves, if it does: every world when the
+    /// show evolves, else a chapter of the tour, quickly.
+    fn evolution(&self) -> Option<Evolve> {
+        self.options.evolve.or_else(|| {
+            self.chapter().then(|| Evolve {
+                lineages: None,
+                generation_seconds: CHAPTER_GENERATION_SECONDS,
+                gap: CHAPTER_GAP,
+                seed: self.options.tour.unwrap_or(0),
+            })
+        })
     }
 
     /// Forget the world (its device is gone): the next frame waits for
@@ -409,7 +453,7 @@ impl Show {
                 subtitles::WORLD_SECONDS.min(s - 0.5)
             });
             self.captions.cut_in(
-                world_caption(&self.options, &preset, &with),
+                world_caption(self.evolution().is_some(), &preset, &with),
                 self.time,
                 lasts,
             );
@@ -421,6 +465,9 @@ impl Show {
     /// from the tour's seed and the world's number), else the interval
     /// (giants twice); none: without end.
     fn slot_seconds(&self) -> Option<f64> {
+        if self.chapter() {
+            return Some(CHAPTER_SECONDS);
+        }
         if let Some(seed) = self.options.tour {
             let mut rng = fluoddity_core::search::Rng::new(seed ^ self.worlds.wrapping_mul(0x9e37));
             let (least, most) = TOUR_SECONDS;
@@ -645,7 +692,7 @@ impl Show {
     /// rules are baked (after its first frame), then let it judge.
     fn evolve(&mut self, gpu: &Gpu) -> Option<Birth> {
         let (Some(evolve), Some(simulation), Some(desk)) =
-            (self.options.evolve, &mut self.simulation, &self.desk)
+            (self.evolution(), &mut self.simulation, &self.desk)
         else {
             return None;
         };
@@ -654,7 +701,10 @@ impl Show {
             match Evolver::new(
                 simulation,
                 desk,
-                Policy::default(),
+                Policy {
+                    gap: evolve.gap,
+                    ..Policy::default()
+                },
                 evolve.generation_seconds,
                 self.options.fps,
                 evolve.seed ^ self.worlds,
