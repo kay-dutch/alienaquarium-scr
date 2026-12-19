@@ -136,3 +136,10 @@ cargo run --release -- --record - --play showcase --seed 7 --size 3840x2160 --fp
 
 Alien Aquarium is MIT-licensed (see [LICENSE](LICENSE)). See
 [NOTICE](NOTICE) for the third-party notices and licence texts.
+
+## More screen savers
+
+- **[Matrix Dreams](https://github.com/kay-dutch/matrixdreams-scr)**: the
+  code rain of the Matrix films, across every monitor.
+- **[NoSignal](https://github.com/kay-dutch/nosignal-scr)**: an old analog
+  TV warming up, tuning through test cards, snow and ghosting.
