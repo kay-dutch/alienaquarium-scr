@@ -52,11 +52,11 @@ pub enum FramingChoice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpeedChoice {
-    /// 200 physics steps a second.
+    /// 180 physics steps a second (3 a frame at 60 frames).
     Calm,
     /// 300 (upstream's pace: 5 steps a frame at about 60 frames).
     Normal,
-    /// 450.
+    /// 480 (8 a frame at 60).
     Lively,
 }
 
@@ -64,9 +64,12 @@ impl SpeedChoice {
     /// Physics steps a second.
     pub fn steps_per_second(self) -> u32 {
         match self {
-            SpeedChoice::Calm => 200,
+            // Multiples of 60: a whole number of steps a frame at every
+            // rate offered (15, 30, 60), so the pace is the same at each
+            // (200 and 450 were not: Calm ran 180, 210 or 195 a second).
+            SpeedChoice::Calm => 180,
             SpeedChoice::Normal => 300,
-            SpeedChoice::Lively => 450,
+            SpeedChoice::Lively => 480,
         }
     }
 }
@@ -392,7 +395,8 @@ pub struct Settings {
     /// Captions: the name at the start, each world's as it begins.
     pub subtitles: bool,
     /// Frames a second: 15, 30 or 60. (A file from when Auto was offered,
-    /// 0, reads as 30: Auto was taken out again, the owner, 2026-12-19.)
+    /// 0, reads as 60, the default: Auto was taken out again, the owner,
+    /// 2026-12-19.)
     pub fps: u32,
     /// Which screens run it, counted left to right (then top to bottom)
     /// as the desktop lays them out; screens past the end of the list are
@@ -409,10 +413,10 @@ impl Default for Settings {
             palette: PaletteChoice::Random,
             framing: FramingChoice::Rising,
             look: LookChoice::Glow,
-            speed: SpeedChoice::Calm,
+            speed: SpeedChoice::Normal,
             size: SizeChoice::Normal,
             subtitles: true,
-            fps: 30,
+            fps: 60,
             monitors: Vec::new(),
         }
     }
@@ -519,9 +523,9 @@ impl Settings {
                 .min_by_key(|&&c| c.abs_diff(v))
                 .unwrap_or(&choices[0])
         };
-        // Auto (0, offered for a day) is the light rate.
+        // Auto (0, offered for a day) reads as the default rate.
         if self.fps == 0 {
-            self.fps = 30;
+            self.fps = 60;
         }
         self.fps = nearest(&FPS_CHOICES, self.fps);
         self.interval = nearest(&INTERVAL_CHOICES, self.interval);
@@ -617,6 +621,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_speed_divides_evenly_at_every_rate() {
+        for speed in [SpeedChoice::Calm, SpeedChoice::Normal, SpeedChoice::Lively] {
+            for fps in FPS_CHOICES {
+                let sps = speed.steps_per_second();
+                assert_eq!(sps % fps, 0, "{speed:?} at {fps} fps");
+                let s = Settings {
+                    speed,
+                    ..Settings::default()
+                };
+                assert_eq!(s.steps_per_frame(fps) * fps, sps);
+            }
+        }
+    }
+
+    #[test]
     fn every_default_is_a_decision_and_files_round_trip() {
         // Changing a default is a no-op for anyone with a saved file; this
         // test is here to make that choice deliberate.
@@ -632,16 +651,17 @@ mod tests {
         assert_eq!(d.framing, FramingChoice::Rising);
         // Glow (the owner, 2026-12-19).
         assert_eq!(d.look, LookChoice::Glow);
-        // Calm by default (the owner, 2026-12-19: the fans): 200 steps a
-        // second, 7 a frame at 30 frames; 2 points a texel.
-        assert_eq!(d.speed, SpeedChoice::Calm);
+        // Normal speed at 60 frames (the owner, 2026-12-19, after a day of
+        // Calm): 300 steps a second, an even 5 a frame; 2 points a texel.
+        assert_eq!(d.speed, SpeedChoice::Normal);
         assert_eq!(d.size, SizeChoice::Normal);
-        assert_eq!(d.steps_per_frame(30), 7);
+        assert_eq!(d.steps_per_frame(d.fps), 5);
         assert_eq!(d.points_per_texel(), 2.0);
         assert!(d.subtitles);
-        // 30 frames (Auto, offered for a day, was taken out again).
-        assert_eq!(d.fps, 30);
-        assert_eq!(Settings::parse("fps = 0").unwrap().fps, 30);
+        // 60 frames (Auto, offered for a day, was taken out again: a file
+        // with it reads as 60).
+        assert_eq!(d.fps, 60);
+        assert_eq!(Settings::parse("fps = 0").unwrap().fps, 60);
         assert!(d.monitors.is_empty());
         let dir =
             std::env::temp_dir().join(format!("alien-aquarium-settings-{}", std::process::id()));
@@ -691,8 +711,9 @@ mod tests {
         };
         assert_eq!(s(SpeedChoice::Normal).steps_per_frame(15), 20);
         assert_eq!(s(SpeedChoice::Normal).steps_per_frame(60), 5);
-        assert_eq!(s(SpeedChoice::Calm).steps_per_frame(30), 7);
-        assert_eq!(s(SpeedChoice::Lively).steps_per_frame(30), 15);
+        assert_eq!(s(SpeedChoice::Calm).steps_per_frame(30), 6);
+        assert_eq!(s(SpeedChoice::Calm).steps_per_frame(60), 3);
+        assert_eq!(s(SpeedChoice::Lively).steps_per_frame(30), 16);
         assert_eq!(s(SpeedChoice::Lively).steps_per_frame(60), 8);
         let parsed = Settings::parse("speed = \"calm\"\nsize = \"large\"").unwrap();
         assert_eq!(parsed.points_per_texel(), 3.0);

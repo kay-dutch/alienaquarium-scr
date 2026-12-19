@@ -29,9 +29,9 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
   animal (a tiger, a coral snake, a nudibranch...), or in Fluoddity's
   rainbow.
 - **Subtitles**: each world's name as it begins, in Cinzel.
-- **Light on the machine**: idle process priority, 30 frames a second by
-  default, nothing drawn while the displays are off or every window is
-  covered.
+- **Light on the machine**: idle process priority, 60 frames a second by
+  default (30 or 15 in Options for less), nothing drawn while the displays
+  are off or every window is covered.
 
 ## Installing
 
@@ -70,8 +70,8 @@ The Options button on macOS, Settings in Windows' Screen Saver Settings:
 | **Subtitles** | The name at the start and each world's as it begins. |
 | **Screens** | Which monitors show it. |
 
-**Reset** puts every setting back to its default (Evolution, Calm speed,
-30 frames a second...); Save keeps it, Cancel backs out.
+**Reset** puts every setting back to its default (Evolution, Normal
+speed, 60 frames a second...); Save keeps it, Cancel backs out.
 
 The settings live in a small text file:
 `~/Library/Application Support/AlienAquarium/settings.toml` on macOS,
