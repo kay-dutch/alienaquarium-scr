@@ -66,7 +66,20 @@ pub enum Kind {
     Fresh,
     /// A parent with its rule and parameters perturbed.
     Mutant,
+    /// A gentle mutant: the rule alone changed, by [`VARIANT_AMOUNT`]; the
+    /// physics, the trail memory and the cohorts' species the parent's. A
+    /// variation of the world rather than a new one (the showcase's pairs:
+    /// a [`Kind::Mutant`] turned a quarter of them to haze or soup).
+    Variant,
 }
+
+/// How far a [`Kind::Variant`]'s rule is mutated (a [`Kind::Mutant`]'s:
+/// 0.15).
+pub const VARIANT_AMOUNT: f64 = 0.06;
+
+/// The most a nudge may bring drag's magnitude to (unless the parent's is
+/// already beyond it): past 1, velocities grow without bound.
+pub const DRAG_LIMIT: f64 = 0.97;
 
 /// A random rule as upstream draws one: per centre, a frequency scale
 /// 1 + 2u², frequencies uniform in ±scale, amplitudes uniform in ±1.
@@ -135,21 +148,32 @@ pub fn candidate(parent: &Preset, kind: Kind, rng: &mut Rng) -> SavedConfig {
                 0 => nudge(&mut config.sensor_gain, rng),
                 1 => nudge(&mut config.sensor_angle, rng),
                 2 => nudge(&mut config.sensor_distance, rng),
-                _ => nudge(&mut config.drag, rng),
+                _ => {
+                    let limit = DRAG_LIMIT.max(config.drag.abs());
+                    nudge(&mut config.drag, rng);
+                    config.drag = config.drag.clamp(-limit, limit);
+                }
             }
             if rng.unit() < 0.5 {
                 nudge(&mut config.global_force_mult, rng);
             }
         }
+        Kind::Variant => {
+            config.rule = mutate_rule(&config.rule, VARIANT_AMOUNT, rng);
+        }
     }
-    // A new cohort mutation, so even the cohorts are new species.
-    config.mutation_seed = rng.unit();
-    // Half the candidates remember their trails longer or shorter: the
-    // half-life scaled by up to e^0.7 either way. Long memory is what gives
-    // bodies limbs and inner structure (aphid91's presets sit near 0.98,
-    // Fluoddity-Web's mostly at 0.938, where bodies round into discs).
-    if rng.unit() < 0.5 {
-        saved.world.trail_persistence = trail_memory(saved.world.trail_persistence, rng.signed());
+    if kind != Kind::Variant {
+        // A new cohort mutation, so even the cohorts are new species.
+        config.mutation_seed = rng.unit();
+        // Half the candidates remember their trails longer or shorter: the
+        // half-life scaled by up to e^0.7 either way. Long memory is what
+        // gives bodies limbs and inner structure (aphid91's presets sit
+        // near 0.98, Fluoddity-Web's mostly at 0.938, where bodies round
+        // into discs).
+        if rng.unit() < 0.5 {
+            saved.world.trail_persistence =
+                trail_memory(saved.world.trail_persistence, rng.signed());
+        }
     }
     // f32 values, as upstream's files hold and the GPU reads: they also
     // survive the file format exactly.
@@ -170,6 +194,7 @@ pub fn candidate(parent: &Preset, kind: Kind, rng: &mut Rng) -> SavedConfig {
         match kind {
             Kind::Fresh => "A fresh rule with the parameters",
             Kind::Mutant => "A mutant",
+            Kind::Variant => "A variant",
         },
         parent.name,
         parent.category
@@ -224,6 +249,48 @@ mod tests {
         // Kept within the range.
         assert_eq!(trail_memory(0.991, 1.0), f64::from(PERSISTENCE.1 as f32));
         assert_eq!(trail_memory(0.9, -1.0), f64::from(PERSISTENCE.0 as f32));
+    }
+
+    #[test]
+    fn variants_change_the_rule_alone() {
+        let parent = crate::preset::find("Brittlestar").unwrap();
+        let v = candidate(&parent, Kind::Variant, &mut Rng::new(3));
+        let (p, c) = (&parent.saved.configs[0], &v.configs[0]);
+        assert_ne!(c.rule, p.rule);
+        assert_eq!(v.world, parent.saved.world);
+        // The same in all but the rule (values as f32, as the GPU reads them).
+        assert_eq!(c.mutation_seed, f64::from(p.mutation_seed as f32));
+        assert_eq!(
+            SimulationConfig {
+                rule: p.rule.clone(),
+                mutation_seed: p.mutation_seed,
+                ..c.clone()
+            },
+            *p
+        );
+        // Gently: under half a mutant's change.
+        let shift = |a: &[f64]| {
+            a.iter()
+                .zip(&p.rule)
+                .map(|(x, y)| (x - y).abs())
+                .sum::<f64>()
+        };
+        let m = candidate(&parent, Kind::Mutant, &mut Rng::new(3));
+        assert!(shift(&c.rule) < 0.5 * shift(&m.configs[0].rule));
+    }
+
+    #[test]
+    fn nudged_drag_stays_stable() {
+        let mut parent = crate::preset::find("Ribbon").unwrap();
+        parent.saved.configs[0].drag = 0.95;
+        for seed in 0..200 {
+            let c = candidate(&parent, Kind::Mutant, &mut Rng::new(seed));
+            assert!(
+                c.configs[0].drag.abs() <= DRAG_LIMIT + 1e-6,
+                "{}",
+                c.configs[0].drag
+            );
+        }
     }
 
     #[test]

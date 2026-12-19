@@ -134,7 +134,7 @@ pub struct Playlist {
 /// A mutant of `parent`, bred now (`search::candidate`): its name, its
 /// caption's bracket "mutant".
 fn live_mutant(parent: &Preset, rng: &mut crate::search::Rng) -> Preset {
-    let mut saved = crate::search::candidate(parent, crate::search::Kind::Mutant, rng);
+    let mut saved = crate::search::candidate(parent, crate::search::Kind::Variant, rng);
     saved.notes = format!(
         "A live mutant of {}. Lineage: {} \u{2192} mutant.",
         parent.name, parent.name
