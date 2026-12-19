@@ -409,12 +409,12 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             version: VERSION,
-            play: "best".to_owned(),
+            play: "evolution".to_owned(),
             interval: 3,
             palette: PaletteChoice::Random,
             framing: FramingChoice::Rising,
             look: LookChoice::Glow,
-            speed: SpeedChoice::Normal,
+            speed: SpeedChoice::Calm,
             size: SizeChoice::Normal,
             subtitles: true,
             fps: crate::pace::AUTO,
@@ -626,8 +626,8 @@ mod tests {
         let d = Settings::default();
         assert_eq!(d.version, 1);
         // The owner: the showcase is a quick tour, ordinary runs follow
-        // the interval.
-        assert_eq!(d.play, "best");
+        // the interval; Evolution by default (2026-12-19, with Reset).
+        assert_eq!(d.play, "evolution");
         assert_eq!(d.interval, 3);
         // The owner: animal palettes by default (2026-12-18), then random
         // (2026-12-19).
@@ -635,11 +635,11 @@ mod tests {
         assert_eq!(d.framing, FramingChoice::Rising);
         // Glow (the owner, 2026-12-19).
         assert_eq!(d.look, LookChoice::Glow);
-        // Today's pace and resolution: 10 steps a frame at 30 frames, 2
-        // points a texel.
-        assert_eq!(d.speed, SpeedChoice::Normal);
+        // Calm by default (the owner, 2026-12-19: the fans): 200 steps a
+        // second, 7 a frame at 30 frames; 2 points a texel.
+        assert_eq!(d.speed, SpeedChoice::Calm);
         assert_eq!(d.size, SizeChoice::Normal);
-        assert_eq!(d.steps_per_frame(30), 10);
+        assert_eq!(d.steps_per_frame(30), 7);
         assert_eq!(d.points_per_texel(), 2.0);
         assert!(d.subtitles);
         assert_eq!(d.fps, crate::pace::AUTO);

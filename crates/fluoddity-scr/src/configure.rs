@@ -62,6 +62,7 @@ const ID_LOOK: u16 = 106;
 const ID_SPEED: u16 = 107;
 const ID_SIZE: u16 = 108;
 const ID_LINK: u16 = 109;
+const ID_RESET: u16 = 110;
 /// The screen checkboxes: `ID_SCREEN + index`.
 const ID_SCREEN: u16 = 200;
 
@@ -117,9 +118,6 @@ const SIZES: [(&str, SizeChoice); 3] = [
     ("Normal", SizeChoice::Normal),
     ("Fine", SizeChoice::Fine),
 ];
-
-/// What the project is built on, under the buttons' row.
-const ABOUT: &str = "Built on Fluoddity by aphid91 and Fluoddity-Web by Jesse Gelders (MIT).";
 
 /// NUL-terminated UTF-16.
 fn wide(s: &str) -> Vec<u16> {
@@ -291,6 +289,63 @@ impl Dialog {
     /// past it, in the direction the choice moved), then the interval
     /// only for a collection played at it (one world plays without end,
     /// the showcase's tour has its own short slots).
+    /// Set every control to `settings` (Reset: the defaults; saved only by
+    /// Save).
+    fn show(&self, settings: &Settings) {
+        let set = |combo: HWND, index: Option<usize>| {
+            // SAFETY: a live combo box of this dialog.
+            unsafe { SendMessageW(combo, CB_SETCURSEL, index.unwrap_or(0), 0) };
+        };
+        let presets = fluoddity_core::preset::shipped();
+        let playing = Play::parse(&settings.play, &presets);
+        let play = self
+            .play_values
+            .iter()
+            .position(|v| v.as_deref() == Some(playing.name()));
+        set(self.play, play);
+        self.play_last.set(play.unwrap_or(0));
+        set(
+            self.interval,
+            INTERVAL_CHOICES
+                .iter()
+                .position(|&m| m == settings.interval),
+        );
+        set(
+            self.palette,
+            PALETTES.iter().position(|(_, p)| *p == settings.palette),
+        );
+        set(
+            self.framing,
+            FRAMINGS.iter().position(|(_, f)| *f == settings.framing),
+        );
+        set(
+            self.look,
+            LOOKS.iter().position(|(_, l)| *l == settings.look),
+        );
+        set(
+            self.speed,
+            SPEEDS.iter().position(|(_, v)| *v == settings.speed),
+        );
+        set(
+            self.size,
+            SIZES.iter().position(|(_, v)| *v == settings.size),
+        );
+        set(
+            self.fps,
+            FPS_CHOICES.iter().position(|&f| f == settings.fps),
+        );
+        let tick = |checkbox: HWND, on: bool| {
+            // SAFETY: a live checkbox of this dialog.
+            unsafe { SendMessageW(checkbox, BM_SETCHECK, usize::from(on), 0) };
+        };
+        tick(self.subtitles, settings.subtitles);
+        let on = settings.screens_on(self.screens.len().max(1));
+        for (&c, &on) in self.screens.iter().zip(&on) {
+            tick(c, on);
+        }
+        self.play_changed();
+    }
+
     fn play_changed(&self) {
         let mut index = selection(self.play);
         if self.play_values.get(index).is_some_and(Option::is_none) {
@@ -380,6 +435,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 (id, _) if i32::from(id) == IDCANCEL => {
                     // SAFETY: our own live window.
                     unsafe { DestroyWindow(hwnd) };
+                }
+                (ID_RESET, _) => {
+                    if let Some(d) = state {
+                        d.show(&Settings::default());
+                        tracing::info!("options reset to the defaults (not saved yet)");
+                    }
                 }
                 (ID_LINK, 0) => {
                     let (verb, url) = (wide("open"), wide(PATREON));
@@ -480,7 +541,6 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
     };
     let normal = font(9, FW_NORMAL as i32, false);
     let bold = font(11, FW_BOLD as i32, false);
-    let fine = font(8, FW_NORMAL as i32, false);
     let underlined = font(8, FW_NORMAL as i32, true);
 
     let class_name = wide("AlienAquariumConfigure");
@@ -796,19 +856,6 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         .collect();
     y += ROW + 22 * screen_rows;
     let button_w = 90;
-    // Left of the buttons, small: what it is built on.
-    let note = child(
-        "STATIC",
-        ABOUT,
-        SS_LEFT,
-        0,
-        MARGIN,
-        y + 2,
-        WIDTH - MARGIN - 2 * button_w - 8 - MARGIN - 8,
-        48,
-    );
-    // SAFETY: a live child and a font that outlives the window.
-    unsafe { SendMessageW(note, WM_SETFONT, fine as usize, 1) };
     child(
         "BUTTON",
         "Save",
@@ -860,7 +907,7 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         screens,
         link,
         hand,
-        fonts: vec![normal, bold, fine, underlined],
+        fonts: vec![normal, bold, underlined],
         settings,
         saved: Cell::new(false),
     });

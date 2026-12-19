@@ -70,6 +70,9 @@ The Options button on macOS, Settings in Windows' Screen Saver Settings:
 | **Subtitles** | The name at the start and each world's as it begins. |
 | **Screens** | Which monitors show it. |
 
+**Reset** puts every setting back to its default (Evolution, Calm speed,
+Auto frame rate...); Save keeps it, Cancel backs out.
+
 The settings live in a small text file:
 `~/Library/Application Support/AlienAquarium/settings.toml` on macOS,
 `%APPDATA%\AlienAquarium\settings.toml` on Windows. On Windows the log is

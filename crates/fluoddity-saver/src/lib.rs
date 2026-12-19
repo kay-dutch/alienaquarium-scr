@@ -1392,6 +1392,12 @@ define_class!(
             self.close();
         }
 
+        #[unsafe(method(reset:))]
+        fn reset(&self, _sender: Option<&AnyObject>) {
+            self.show(&Settings::default());
+            tracing::info!("options reset to the defaults (not saved yet)");
+        }
+
         #[unsafe(method(patreon:))]
         fn patreon(&self, _sender: Option<&AnyObject>) {
             if let Some(url) = NSURL::URLWithString(&NSString::from_str(PATREON_URL)) {
@@ -1718,6 +1724,9 @@ impl SettingsSheet {
             content.addSubview(&b);
             b
         };
+        // Reset on the left: every control to the defaults, saved only by
+        // Save (Cancel still backs out).
+        button("Reset", 20.0, sel!(reset:));
         let cancel = button("Cancel", w - 220.0, sel!(cancel:));
         let save = button("Save", w - 116.0, sel!(save:));
         save.setKeyEquivalent(&NSString::from_str("\r"));
@@ -1744,20 +1753,6 @@ impl SettingsSheet {
         ));
         content.addSubview(&link);
 
-        // Bottom left, small: what it is built on.
-        let note = NSTextField::wrappingLabelWithString(
-            &NSString::from_str(
-                "Built on Fluoddity by aphid91 and Fluoddity-Web by Jesse Gelders (MIT).",
-            ),
-            mtm,
-        );
-        note.setFont(Some(&NSFont::systemFontOfSize(10.0)));
-        note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        note.setFrame(NSRect::new(
-            NSPoint::new(20.0, 8.0),
-            NSSize::new(190.0, 56.0),
-        ));
-        content.addSubview(&note);
         this
     }
 
@@ -1812,6 +1807,61 @@ impl SettingsSheet {
 
     /// The interval only for a collection played at it: one world plays
     /// without end, the showcase's tour has its own short slots.
+    /// Set every control to `settings` (Reset: the defaults).
+    fn show(&self, settings: &Settings) {
+        let iv = self.ivars();
+        let presets = fluoddity_core::preset::shipped();
+        let playing = Play::parse(&settings.play, &presets);
+        let select =
+            |p: &NSPopUpButton, i: Option<usize>| p.selectItemAtIndex(i.unwrap_or(0) as isize);
+        select(
+            &iv.play,
+            iv.play_values
+                .iter()
+                .position(|v| v.as_deref() == Some(playing.name())),
+        );
+        select(
+            &iv.interval,
+            INTERVAL_CHOICES
+                .iter()
+                .position(|&m| m == settings.interval),
+        );
+        select(
+            &iv.palette,
+            PALETTES.iter().position(|(_, p)| *p == settings.palette),
+        );
+        select(
+            &iv.framing,
+            FRAMINGS.iter().position(|(_, f)| *f == settings.framing),
+        );
+        select(
+            &iv.look,
+            LOOKS.iter().position(|(_, l)| *l == settings.look),
+        );
+        select(
+            &iv.speed,
+            SPEEDS.iter().position(|(_, v)| *v == settings.speed),
+        );
+        select(
+            &iv.size,
+            SIZES.iter().position(|(_, v)| *v == settings.size),
+        );
+        select(&iv.fps, FPS_CHOICES.iter().position(|&f| f == settings.fps));
+        let state = |on: bool| {
+            if on {
+                NSControlStateValueOn
+            } else {
+                NSControlStateValueOff
+            }
+        };
+        iv.subtitles.setState(state(settings.subtitles));
+        let on = settings.screens_on(iv.screens.len().max(1));
+        for (b, &on) in iv.screens.iter().zip(&on) {
+            b.setState(state(on));
+        }
+        self.update_interval();
+    }
+
     fn update_interval(&self) {
         let iv = self.ivars();
         let index = iv.play.indexOfSelectedItem().max(0) as usize;
