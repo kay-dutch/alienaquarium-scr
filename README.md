@@ -8,6 +8,8 @@ Nothing is hand-drawn. Each creature emerges from thousands of particles followi
 
 Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) by aphid91 and its web port, [Fluoddity-Web](https://github.com/aphid91/Fluoddity-Web), by Jesse Gelders. It has been rewritten in Rust as a native GPU-powered screen saver using wgpu: Metal on macOS, and Vulkan or DirectX 12 on Windows.
 
+See the [demo on YouTube](https://www.youtube.com/watch?v=p4HbzoYNv6E)
+
 <img src="docs/panorama.png" alt="Three monitors side by side: one world of round, spined cells across all three screens" width="820">
 
 <sub>One world across three monitors: Heliozoa, two species sharing it.</sub>

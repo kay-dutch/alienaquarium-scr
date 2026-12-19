@@ -4,6 +4,7 @@ description = "Fluoddity, aphid91's particle simulation, as a native screensaver
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "fluoddity-scr"

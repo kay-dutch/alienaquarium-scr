@@ -5,8 +5,8 @@ name: release
 # Cutting a release is: bump `version` in Cargo.toml (the workspace
 # package), commit, then
 #   git tag v0.1.0 && git push origin v0.1.0
-# Everything below is automatic. "Run workflow" by hand builds the same
-# artifacts for a look without publishing anything. This is the only
+# Everything below is automatic. Only a release tag runs it (runners
+# cost money: dry-run the build steps locally). This is the only
 # workflow: the checks (format, clippy, tests) run here, on both
 # platforms, before anything is built, and not on every push.
 #
@@ -15,7 +15,6 @@ name: release
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: write

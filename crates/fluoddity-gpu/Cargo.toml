@@ -4,6 +4,7 @@ description = "Fluoddity on wgpu: Fluoddity-Web's simulation and display shaders
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 fluoddity-core = { path = "../fluoddity-core" }
