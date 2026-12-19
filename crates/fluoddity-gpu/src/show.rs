@@ -71,7 +71,6 @@ pub struct ShowOptions {
     /// Every world evolves (lineages by cohort), so.
     pub evolve: Option<Evolve>,
     /// Cell types (multicellular bodies); one type: upstream's worlds.
-    /// Evolution is off with more than one (it takes a slot for a lineage).
     pub cell_types: fluoddity_core::celltypes::CellTypes,
 }
 
@@ -86,6 +85,10 @@ pub struct Evolve {
     /// Children's mutations are drawn from this.
     pub seed: u64,
 }
+
+/// A birth's caption, and how long it shows (fades included).
+const BIRTH_CAPTION: &str = "A new lineage";
+const BIRTH_CAPTION_SECONDS: f64 = 3.0;
 
 /// Seconds per generation in the show.
 pub const GENERATION_SECONDS: f64 = 20.0;
@@ -344,9 +347,7 @@ impl Show {
         let Some(evolve) = self.options.evolve else {
             return;
         };
-        if self.cell_types_of(self.current()).count() > 1 {
-            return;
-        }
+
         if let (Some(n), Some(simulation)) = (evolve.lineages, &mut self.simulation) {
             let lead = self.options.presets[self.preset].clone();
             let mut rng = Rng::new(evolve.seed ^ self.worlds);
@@ -602,7 +603,18 @@ impl Show {
                 "running"
             );
         }
-        self.evolve(gpu)
+        let birth = self.evolve(gpu);
+        if let Some(b) = birth
+            && self.options.title.is_some()
+        {
+            // Over the world's name, if it still shows.
+            self.captions.cut_in(
+                Caption::world(BIRTH_CAPTION, &format!("generation {}", b.generation)),
+                self.time,
+                BIRTH_CAPTION_SECONDS,
+            );
+        }
+        birth
     }
 
     /// Evolution's part of a frame: start the evolver once the world's

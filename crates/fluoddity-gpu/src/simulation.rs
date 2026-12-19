@@ -614,12 +614,19 @@ impl Simulation {
         self.cell_types
     }
 
-    /// The particles of slot `i`: their index range (a slot's particles are
-    /// a fixed share of the buffer, `get_cohort`).
+    /// Lineages: the cohorts, one per slot without cell types, one per
+    /// `types` slots with them (a lineage's tissues).
+    pub fn lineages(&self) -> usize {
+        (self.slot_count / self.cell_types.count()).max(1) as usize
+    }
+
+    /// The particles of lineage `i`: their index range (a cohort's
+    /// particles are a fixed share of the buffer, `get_cohort`, whatever
+    /// its cell types).
     pub fn slot_range(&self, i: usize) -> std::ops::Range<u32> {
         let n = u64::from(self.entity_count);
-        let slots = u64::from(self.slot_count.max(1));
-        let at = |k: u64| ((k * n).div_ceil(slots)) as u32;
+        let lineages = self.lineages() as u64;
+        let at = |k: u64| ((k * n).div_ceil(lineages)) as u32;
         at(i as u64)..at(i as u64 + 1)
     }
 
@@ -679,7 +686,7 @@ impl Simulation {
         }
     }
 
-    /// Put the particles of slot `i` back as fresh entities in a disc of
+    /// Put the particles of lineage `i` back as fresh entities in a disc of
     /// `radius` round `centre` (world units), reproducibly from `seed`,
     /// before the next sub-step (`respawn.wgsl`). For evolution: a lineage
     /// reborn beside its parent.
@@ -694,7 +701,7 @@ impl Simulation {
         self.respawn_part(encoder, i, centre, radius, seed, 0.0..1.0);
     }
 
-    /// [`Simulation::respawn`] for the share `part` (0..1) of slot `i`'s
+    /// [`Simulation::respawn`] for the share `part` (0..1) of lineage `i`'s
     /// particles only, so a rebirth can be spread over frames. One call per
     /// submit: the pass's uniforms are written by the queue.
     pub fn respawn_part(
@@ -715,7 +722,9 @@ impl Simulation {
         }
         let size = (0.0015 / self.sqrt_world_size) as f32;
         let mut bytes = Vec::with_capacity(32);
-        for v in [range.start, range.end, i as u32, seed] {
+        // Reborn as the lineage's first cell type.
+        let slot = i as u32 * self.cell_types.count();
+        for v in [range.start, range.end, slot, seed] {
             bytes.extend_from_slice(&v.to_le_bytes());
         }
         for v in [centre[0], centre[1], radius, size] {

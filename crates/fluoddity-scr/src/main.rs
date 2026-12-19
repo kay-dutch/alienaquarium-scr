@@ -713,10 +713,12 @@ fn main() -> Result<()> {
             // without end), else the settings' `play` (a collection,
             // shuffled, or one preset).
             let interval = secs(cli.interval.unwrap_or(f64::from(settings.interval) * 60.0));
-            // `play = "evolution"`: every world evolves.
-            let evolving = cli.only.is_none()
-                && cli.preset.is_none()
-                && Play::parse(&settings.play, &presets) == Play::Evolution;
+            // `--evolve`, or `play = "evolution"` (when no `--only` or
+            // `--preset` chooses the worlds): every world evolves.
+            let evolving = cli.evolve
+                || (cli.only.is_none()
+                    && cli.preset.is_none()
+                    && Play::parse(&settings.play, &presets) == Play::Evolution);
             let (presets, index, interval, tour) = match (&cli.only, &cli.preset) {
                 (Some(names), _) => {
                     let chosen = names

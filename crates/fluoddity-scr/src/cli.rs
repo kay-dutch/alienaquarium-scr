@@ -196,8 +196,9 @@ pub struct Cli {
     #[arg(long, default_value_t = 1, value_name = "N")]
     pub cell_types: u32,
 
-    /// With --dump: evolve the world (lineages by cohort): a generation
-    /// every --generation seconds; a frame is saved at each birth.
+    /// Evolve the worlds (lineages by cohort): a generation every
+    /// --generation seconds (the window modes: 20); with --dump a frame is
+    /// saved at each birth.
     #[arg(long)]
     pub evolve: bool,
 

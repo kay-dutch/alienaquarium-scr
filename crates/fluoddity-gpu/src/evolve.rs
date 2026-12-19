@@ -134,6 +134,8 @@ struct Budding {
 /// Evolution over one world.
 #[derive(Debug)]
 pub struct Evolver {
+    /// Cell types: a lineage's slots are `lineage x types + type`.
+    types: usize,
     /// The birth under way, and the share reborn a frame.
     budding: Option<Budding>,
     birth_step: f32,
@@ -178,8 +180,12 @@ impl Evolver {
     ) -> Result<Evolver> {
         let fps = f64::from(fps.max(1));
         let configs = simulation.read_configs()?;
-        let slots = configs.len();
+        // Founders, births and scores are per lineage (a cohort, with its
+        // cell types' slots).
+        let slots = simulation.lineages();
+        let types = simulation.cell_types().count() as usize;
         Ok(Evolver {
+            types,
             budding: None,
             birth_step: (1.0 / (BIRTH_SECONDS * fps)).min(1.0) as f32,
             policy,
@@ -279,7 +285,7 @@ impl Evolver {
         first: &[[f32; 2]],
         second: &[[f32; 2]],
     ) -> Result<Option<Birth>> {
-        let n = self.configs.len().min(simulation.slots().len());
+        let n = (self.configs.len() / self.types).min(simulation.lineages());
         if first.len() != second.len() || n < 2 {
             return Ok(None);
         }
@@ -317,13 +323,16 @@ impl Evolver {
             );
             return Ok(None);
         };
-        let child = evolution::child(
-            &self.configs[replacement.parent],
-            &self.policy,
-            &mut self.rng,
-        );
-        simulation.set_slot(replacement.dead, &child);
-        self.configs[replacement.dead] = child;
+        // Every tissue of the parent, bred into the dead lineage's slots.
+        for t in 0..self.types {
+            let child = evolution::child(
+                &self.configs[replacement.parent * self.types + t],
+                &self.policy,
+                &mut self.rng,
+            );
+            simulation.set_slot(replacement.dead * self.types + t, &child);
+            self.configs[replacement.dead * self.types + t] = child;
+        }
         let verdict = self.verdicts[replacement.parent];
         let centre = verdict.centre.unwrap_or([0.0, 0.0]);
         let radius = verdict.radius.max(0.03) * 1.5;
