@@ -109,7 +109,8 @@ mod tests {
     fn vacuoles_as_aphid91_converted_it() {
         let v7 =
             crate::preset::parse(include_str!("../fixtures/Vacuoles-v7.json"), "Vacuoles").unwrap();
-        let v9 = crate::preset::find("Vacuoles").unwrap().saved;
+        let v9 =
+            crate::preset::parse(include_str!("../fixtures/Vacuoles-v9.json"), "Vacuoles").unwrap();
         assert_eq!(v7.world, v9.world);
         let (a, b) = (&v7.configs[0], &v9.configs[0]);
         assert!(a.mutation_v1 && !b.mutation_v1);

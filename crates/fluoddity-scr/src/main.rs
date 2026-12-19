@@ -713,7 +713,7 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    let wanted = cli.preset.as_deref().unwrap_or("Starcrossed");
+    let wanted = cli.preset.as_deref().unwrap_or("Orchids");
     let index = presets
         .iter()
         .position(|p| p.name.eq_ignore_ascii_case(wanted))

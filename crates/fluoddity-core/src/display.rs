@@ -461,7 +461,11 @@ mod tests {
         };
         assert_eq!(floats(&pack_camera_view(&shifted))[8..10], [0.5, -0.25]);
 
-        let mut config = crate::preset::find("Starcrossed").unwrap().saved.configs[0].clone();
+        let mut config =
+            crate::preset::parse(include_str!("../fixtures/Starcrossed.json"), "Starcrossed")
+                .unwrap()
+                .configs[0]
+                .clone();
         config.color_by_cohort = true;
         config.color_sensitivity = 0.25;
         config.color_offset = 0.5;

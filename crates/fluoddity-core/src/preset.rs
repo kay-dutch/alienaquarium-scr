@@ -470,12 +470,12 @@ mod tests {
     #[test]
     fn every_shipped_preset_reads() {
         let presets = shipped();
-        assert_eq!(presets.len(), 226);
-        assert_eq!(presets.iter().filter(|p| p.category == "Core").count(), 22);
-        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 83);
+        assert_eq!(presets.len(), 127);
+        assert_eq!(presets.iter().filter(|p| p.category == "Core").count(), 11);
+        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 63);
         assert_eq!(
             presets.iter().filter(|p| p.category == "Classics").count(),
-            12
+            8
         );
         // Names are unique (they are how presets are chosen).
         let mut names: Vec<String> = presets.iter().map(|p| p.name.to_lowercase()).collect();
@@ -494,13 +494,13 @@ mod tests {
     /// Starcrossed, the upstream default, against its file.
     #[test]
     fn starcrossed() {
-        let p = find("starcrossed").unwrap();
-        assert_eq!(p.category, "Core");
-        let w = p.saved.world;
+        // Not shipped since the owner's cull (2026-12-19): kept as test data.
+        let saved = parse(include_str!("../fixtures/Starcrossed.json"), "Starcrossed").unwrap();
+        let w = saved.world;
         assert_eq!(w.trail_persistence, 0.9380000233650208);
         assert_eq!(w.trail_diffusion, 1.0);
         assert_eq!(w.boundary, Boundary::Wrap);
-        let c = &p.saved.configs[0];
+        let c = &saved.configs[0];
         assert_eq!(c.rule[0], 1.5344839096069336);
         assert_eq!(c.rule[79], -0.6599588394165039);
         assert_eq!(c.sensor_gain, 0.3790000081062317);

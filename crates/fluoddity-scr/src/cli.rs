@@ -266,7 +266,7 @@ pub struct Cli {
 
     /// One preset (a shipped file's name, any case), played without end.
     /// Without it the window modes play the showcase (`--dump` and
-    /// `--bench` use Starcrossed).
+    /// `--bench` use Orchids).
     #[arg(long)]
     pub preset: Option<String>,
 

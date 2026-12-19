@@ -21,8 +21,6 @@ pub const FAVOURITES: &[&str] = &[
     "Stars",
     "Stars3",
     "NegativeSpace",
-    "Cellularity",
-    "Tension",
     "Ecosystem3",
     "Flowers2",
     "Nodules3",
@@ -43,7 +41,6 @@ pub const STRONG: &[&str] = &[
     "Shrimp",
     "Ladders",
     "Branes3",
-    "Eggs",
     "Tangle",
     "Burbles2",
     "Medley5",
@@ -53,7 +50,6 @@ pub const STRONG: &[&str] = &[
     "Asteroids",
     "Rippler",
     "Brittlestar",
-    "Dumbells",
 ];
 
 /// Big single organisms that evolve slowly: upstream's (scored as
@@ -63,35 +59,19 @@ pub const STRONG: &[&str] = &[
 /// evolving creatures"); they get longer slots ([`slot`]).
 pub const GIANTS: &[&str] = &[
     "NegativeSpace",
-    "Cellularity",
-    "Tension",
     "Burbles",
-    "Teeth",
     "Blanket",
     "Barcode",
     "Medusa3",
     "Branes4",
-    "Tubeworm",
     "Brittlestar",
-    "Viscous",
-    "Dumbells",
     "Caterpillars",
     "Chambers",
     "Membranes",
-    "Knitwork",
     "Mycelium",
     "Reef",
     "Trefoil",
-    "Kelp",
-    "Ribbon",
-    "Anemone",
-    "Embryo",
-    "Ouroboros",
-    "Spokes",
-    "Lattice",
-    "Corona",
     "Manta",
-    "Threads",
 ];
 
 /// The showcase pool among `presets`: every Found and Classics preset, then

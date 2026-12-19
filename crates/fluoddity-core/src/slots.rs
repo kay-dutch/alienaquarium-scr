@@ -78,7 +78,11 @@ mod tests {
 
     #[test]
     fn one_species_is_the_studio_layout() {
-        let parent = crate::preset::find("Starcrossed").unwrap().saved.configs[0].clone();
+        let parent =
+            crate::preset::parse(include_str!("../fixtures/Starcrossed.json"), "Starcrossed")
+                .unwrap()
+                .configs[0]
+                .clone();
         let (slots, cohort_of) = world_slots(&[(&parent, 1)]);
         assert_eq!(slots, config_slots(&parent));
         let n = slots.len();
@@ -87,7 +91,11 @@ mod tests {
 
     #[test]
     fn species_follow_each_other_with_their_own_cohorts() {
-        let mut a = crate::preset::find("Starcrossed").unwrap().saved.configs[0].clone();
+        let mut a =
+            crate::preset::parse(include_str!("../fixtures/Starcrossed.json"), "Starcrossed")
+                .unwrap()
+                .configs[0]
+                .clone();
         let mut b = a.clone();
         a.cohorts = 2;
         b.cohorts = 3;
@@ -116,7 +124,11 @@ mod tests {
 
     #[test]
     fn one_slot_per_cohort() {
-        let mut parent = crate::preset::find("Starcrossed").unwrap().saved.configs[0].clone();
+        let mut parent =
+            crate::preset::parse(include_str!("../fixtures/Starcrossed.json"), "Starcrossed")
+                .unwrap()
+                .configs[0]
+                .clone();
         parent.trail_weight = -3.0;
         for (cohorts, slots) in [(-2, 1), (0, 1), (1, 1), (7, 7), (64, 64), (5000, 4096)] {
             parent.cohorts = cohorts;

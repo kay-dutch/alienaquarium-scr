@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn nudged_drag_stays_stable() {
-        let mut parent = crate::preset::find("Ribbon").unwrap();
+        let mut parent = crate::preset::find("Orchids").unwrap();
         parent.saved.configs[0].drag = 0.95;
         for seed in 0..200 {
             let c = candidate(&parent, Kind::Mutant, &mut Rng::new(seed));
