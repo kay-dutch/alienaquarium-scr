@@ -8,8 +8,8 @@
 //! replacement, breeding a child. The GPU driver is in `fluoddity-gpu`.
 
 use crate::config::SimulationConfig;
-use crate::metrics::{self, CreatureSize};
-use crate::search::{Rng, mutate_rule, random_rule};
+use crate::metrics;
+use crate::search::{Rng, mutate_rule};
 
 /// The density grid a world is scored on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,12 +22,12 @@ pub struct Grid {
     pub wrap: bool,
 }
 
-/// What a slot's particles look like: how alive (the survey's taste, 0 to
-/// 1: compact, persistent, detailed bodies, as a zoo or one organism),
-/// and where its largest body is.
+/// What a slot's particles look like: how alive (0 to 1: its particles in
+/// compact, persistent bodies with knots inside), and where its largest
+/// body is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Verdict {
-    /// The taste score, 0 to 1; 0 with no bodies.
+    /// The lineage score, 0 to 1; 0 with no bodies.
     pub score: f32,
     /// Bodies found.
     pub bodies: u32,
@@ -37,12 +37,23 @@ pub struct Verdict {
     pub radius: f32,
 }
 
+/// Knots inside a body counted as fully detailed.
+const DETAIL_KNOTS: f32 = 6.0;
+
 /// Score one slot's particles from two samples of their positions `dt`
-/// seconds apart (`a` first), as the survey scores a world: bodies are
-/// cells at three times the slot's mean density grown through cells at
-/// 1.5 times, 40 particles at least, followed by membership from `a` to
-/// `b`.
-pub fn score(a: &[[f32; 2]], b: &[[f32; 2]], dt: f32, grid: &Grid) -> Verdict {
+/// seconds apart (`a` first). Bodies as the survey finds them (cells at
+/// three times the slot's mean density grown through cells at 1.5 times,
+/// 40 particles at least, followed by membership from `a` to `b`); the
+/// score is the mass-weighted mean over the bodies of persistence x
+/// detail (knots, up to [`DETAIL_KNOTS`]) x the square root of
+/// compactness, times the share of the slot's particles in bodies.
+///
+/// Not the survey's taste: its single-organism part measures the largest
+/// body against the particles counted, and a lineage's own particles in
+/// one clump made a "perfect giant" (every clumping lineage scored 1.0 and
+/// evolution bred blobs). This score cannot be won by clumping: a smooth
+/// blob has no knots, a streak is not compact, haze is not bound.
+pub fn score(a: &[[f32; 2]], b: &[[f32; 2]], _dt: f32, grid: &Grid) -> Verdict {
     let [w, h] = grid.cells;
     let cells = w * h;
     if a.is_empty() || a.len() != b.len() || cells == 0 {
@@ -61,12 +72,19 @@ pub fn score(a: &[[f32; 2]], b: &[[f32; 2]], dt: f32, grid: &Grid) -> Verdict {
     let sa = metrics::segment(&da, enter, stay, 40, grid.wrap);
     let sb = metrics::segment(&db, enter, stay, 40, grid.wrap);
     let tracks = metrics::track(&sa, &da.cell_of, &sb, &db.cell_of, grid.cells, grid.wrap);
-    let size = CreatureSize {
-        min: 40,
-        max: a.len() as u32,
-        moving: 2.0,
+    let total = a.len() as f32;
+    let (mut weighted, mut bound) = (0f32, 0f32);
+    for (body, t) in sa.bodies.iter().zip(&tracks) {
+        let m = body.mass as f32;
+        let detail = (body.nuclei as f32 / DETAIL_KNOTS).min(1.0);
+        weighted += m * t.persistence * detail * body.compactness.clamp(0.0, 1.0).sqrt();
+        bound += m;
+    }
+    let lineage = if bound > 0.0 {
+        weighted / bound * (bound / total).min(1.0)
+    } else {
+        0.0
     };
-    let stats = metrics::body_stats(&sa, &tracks, dt, a.len() as u32, cells, size);
     let largest = sa.bodies.iter().max_by_key(|b| b.mass);
     let to_world = |c: [f32; 2]| {
         [
@@ -75,11 +93,7 @@ pub fn score(a: &[[f32; 2]], b: &[[f32; 2]], dt: f32, grid: &Grid) -> Verdict {
         ]
     };
     Verdict {
-        score: if sa.bodies.is_empty() {
-            0.0
-        } else {
-            stats.taste
-        },
+        score: lineage,
         bodies: sa.bodies.len() as u32,
         centre: largest.map(|b| to_world(b.centroid)),
         radius: largest.map_or(0.0, |b| b.radius * 2.0 * grid.half[0] / w as f32),
@@ -119,15 +133,22 @@ pub struct Replacement {
 }
 
 /// Which slot, if any, dies now, and who its parent is: the lowest scorer
-/// dies when some slot with a body beats it by `policy.gap` and that
+/// not `protected` (a newborn, still forming) dies when some slot with a body beats it by `policy.gap` and that
 /// slot's founder (`founders[slot]`, the slot each lineage began as) holds
 /// under `policy.max_share` of the slots; the best such slot is the parent.
-pub fn select(verdicts: &[Verdict], founders: &[usize], policy: &Policy) -> Option<Replacement> {
+pub fn select(
+    verdicts: &[Verdict],
+    founders: &[usize],
+    protected: &[bool],
+    policy: &Policy,
+) -> Option<Replacement> {
     let n = verdicts.len();
-    if n < 2 || founders.len() != n {
+    if n < 2 || founders.len() != n || protected.len() != n {
         return None;
     }
-    let dead = (0..n).min_by(|&i, &j| verdicts[i].score.total_cmp(&verdicts[j].score))?;
+    let dead = (0..n)
+        .filter(|&i| !protected[i])
+        .min_by(|&i, &j| verdicts[i].score.total_cmp(&verdicts[j].score))?;
     let share =
         |founder: usize| founders.iter().filter(|&&f| f == founder).count() as f32 / n as f32;
     let mut order: Vec<usize> = (0..n).filter(|&i| i != dead).collect();
@@ -158,9 +179,14 @@ pub fn child(parent: &SimulationConfig, policy: &Policy, rng: &mut Rng) -> Simul
     c
 }
 
-/// A primordial world: `n` lineages with `parent`'s physics and a fresh
-/// random rule each, one cohort apiece, as species for
-/// `Simulation::set_species` (every slot an even share of the particles).
+/// How far a primordial lineage's rule is mutated from its parent's.
+pub const PRIMORDIAL_AMOUNT: f64 = 0.25;
+
+/// A primordial world: `n` lineages with `parent`'s physics, each its
+/// rule strongly mutated ([`PRIMORDIAL_AMOUNT`]), one cohort apiece, as
+/// species for `Simulation::set_species` (every slot an even share of the
+/// particles). Not fresh random rules: with a zoo's physics those streamed
+/// as diagonal filaments and never formed creatures in five minutes.
 pub fn primordial(
     parent: &SimulationConfig,
     n: usize,
@@ -170,7 +196,7 @@ pub fn primordial(
         .map(|_| {
             let mut c = parent.clone();
             c.cohorts = 1;
-            c.rule = random_rule(rng);
+            c.rule = mutate_rule(&parent.rule, PRIMORDIAL_AMOUNT, rng);
             c.mutation_seed = rng.unit();
             (c, 1)
         })
@@ -182,8 +208,9 @@ mod tests {
     use super::*;
 
     fn grid() -> Grid {
+        // As a 640x360 world is scored: four texels to a cell.
         Grid {
-            cells: [80, 45],
+            cells: [160, 90],
             half: [1.33, 0.75],
             wrap: true,
         }
@@ -213,22 +240,43 @@ mod tests {
             .collect()
     }
 
+    /// A body with knots inside, round `c`: a diffuse disc and `knots`
+    /// dense spots within it.
+    fn knotted(c: [f32; 2], knots: usize, seed: u64) -> Vec<[f32; 2]> {
+        let mut p = blob(c, 0.15, 2000, seed);
+        for k in 0..knots {
+            let a = std::f32::consts::TAU * k as f32 / knots as f32;
+            let at = [c[0] + 0.09 * a.cos(), c[1] + 0.09 * a.sin()];
+            p.extend(blob(at, 0.012, 300, seed + 1 + k as u64));
+        }
+        p
+    }
+
     #[test]
-    fn a_body_scores_and_haze_does_not() {
+    fn knotted_bodies_beat_smooth_blobs_and_haze() {
         let g = grid();
-        // The same blob twice (persistent), drifting a little.
-        let a = blob([0.3, -0.1], 0.08, 3000, 1);
-        let b: Vec<[f32; 2]> = a.iter().map(|p| [p[0] + 0.005, p[1]]).collect();
-        let v = score(&a, &b, 0.5, &g);
-        assert!(v.bodies >= 1 && v.score > 0.5, "{v:?}");
+        let drift =
+            |a: &[[f32; 2]]| -> Vec<[f32; 2]> { a.iter().map(|p| [p[0] + 0.005, p[1]]).collect() };
+        let a = knotted([0.3, -0.1], 6, 1);
+        let v = score(&a, &drift(&a), 0.5, &g);
+        assert!(v.bodies >= 1, "{v:?}");
         let c = v.centre.unwrap();
         assert!(
             (c[0] - 0.3).abs() < 0.05 && (c[1] + 0.1).abs() < 0.05,
             "{c:?}"
         );
-        assert!(v.radius > 0.02 && v.radius < 0.1, "{}", v.radius);
+        assert!(v.radius > 0.02 && v.radius < 0.15, "{}", v.radius);
+        // Clumping alone does not win: a smooth blob of as many particles.
+        let smooth = blob([0.3, -0.1], 0.08, a.len(), 9);
+        let s = score(&smooth, &drift(&smooth), 0.5, &g);
+        assert!(
+            v.score > s.score + 0.2,
+            "knotted {} vs smooth {}",
+            v.score,
+            s.score
+        );
         let h = score(&haze(3000, 2), &haze(3000, 3), 0.5, &g);
-        assert!(h.score < 0.1 && h.centre.is_none(), "{h:?}");
+        assert!(h.score < 0.05 && h.centre.is_none(), "{h:?}");
         assert_eq!(score(&[], &[], 0.5, &g).score, 0.0);
     }
 
@@ -244,22 +292,35 @@ mod tests {
         let verdicts = [v(0.9, true), v(0.1, false), v(0.6, true), v(0.5, true)];
         let founders = [0, 1, 2, 3];
         assert_eq!(
-            select(&verdicts, &founders, &policy),
+            select(&verdicts, &founders, &[false; 4], &policy),
             Some(Replacement { dead: 1, parent: 0 })
         );
         // The best's founder already holds a third: the next best parents.
         let founders = [0, 1, 0, 3];
         assert_eq!(
-            select(&verdicts, &founders, &policy),
+            select(&verdicts, &founders, &[false; 4], &policy),
             Some(Replacement { dead: 1, parent: 3 })
+        );
+        // A newborn is spared: the next lowest dies instead.
+        assert_eq!(
+            select(
+                &verdicts,
+                &[0, 1, 2, 3],
+                &[false, true, false, false],
+                &policy
+            ),
+            Some(Replacement { dead: 3, parent: 0 })
         );
         // Nobody beats the worst by the gap: the world just lives.
         let close = [v(0.5, true), v(0.4, true), v(0.45, true)];
-        assert_eq!(select(&close, &[0, 1, 2], &policy), None);
+        assert_eq!(select(&close, &[0, 1, 2], &[false; 3], &policy), None);
         // A parent needs a body to bud from.
         let bodiless = [v(0.9, false), v(0.1, false)];
-        assert_eq!(select(&bodiless, &[0, 1], &policy), None);
-        assert_eq!(select(&verdicts[..1], &founders[..1], &policy), None);
+        assert_eq!(select(&bodiless, &[0, 1], &[false; 2], &policy), None);
+        assert_eq!(
+            select(&verdicts[..1], &founders[..1], &[false], &policy),
+            None
+        );
     }
 
     #[test]

@@ -15,6 +15,10 @@ use crate::{Gpu, Simulation};
 const CELL: u32 = 4;
 /// Seconds between the two samples a generation is scored on.
 const TRACK_SECONDS: f64 = 0.5;
+/// Scoring rounds a newborn is spared: it is still forming (scored one
+/// round after birth, children died again at once and the same slots
+/// churned).
+const GRACE: u64 = 2;
 
 /// A birth: what happened at one generation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +49,10 @@ pub struct Evolver {
     first: Option<Vec<[f32; 2]>>,
     /// Each slot's founder.
     founders: Vec<usize>,
+    /// The scoring round each slot was last born at (none: an original).
+    born: Vec<Option<u64>>,
+    /// Scoring rounds so far, and births so far.
+    rounds: u64,
     generation: u64,
     rng: Rng,
     /// The last generation's verdicts, for the host to show.
@@ -79,6 +87,8 @@ impl Evolver {
             frame: 0,
             first: None,
             founders: (0..slots).collect(),
+            born: vec![None; slots],
+            rounds: 0,
             generation: 0,
             rng: Rng::new(seed),
             verdicts: Vec::new(),
@@ -118,8 +128,16 @@ impl Evolver {
             .collect();
         if self.founders.len() != n {
             self.founders = (0..n).collect();
+            self.born = vec![None; n];
         }
-        let Some(replacement) = evolution::select(&self.verdicts, &self.founders, &self.policy)
+        self.rounds += 1;
+        let protected: Vec<bool> = self
+            .born
+            .iter()
+            .map(|b| b.is_some_and(|b| self.rounds < b + GRACE))
+            .collect();
+        let Some(replacement) =
+            evolution::select(&self.verdicts, &self.founders, &protected, &self.policy)
         else {
             tracing::debug!(
                 best = format_args!(
@@ -148,6 +166,7 @@ impl Evolver {
         simulation.respawn(&mut encoder, replacement.dead, centre, radius, seed);
         gpu.queue.submit([encoder.finish()]);
         self.founders[replacement.dead] = self.founders[replacement.parent];
+        self.born[replacement.dead] = Some(self.rounds);
         self.generation += 1;
         let birth = Birth {
             generation: self.generation,
