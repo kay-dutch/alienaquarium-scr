@@ -143,13 +143,12 @@ impl ShowOptions {
     ) -> ShowOptions {
         use fluoddity_core::settings::Play;
         let play = Play::parse(&settings.play, presets);
-        let order = play.order(presets, seed);
+        let playlist = play.playlist(presets, seed);
         let interval = match play {
             Play::One(_) => None,
             _ => Some(Duration::from_secs(u64::from(settings.interval) * 60)),
         };
         let tour = (play == Play::Showcase).then_some(seed);
-        let chapters = play.chapters(&order, presets);
         let evolve = (play == Play::Evolution).then_some(Evolve {
             lineages: None,
             generation_seconds: GENERATION_SECONDS,
@@ -158,7 +157,7 @@ impl ShowOptions {
         });
         let fps = fluoddity_core::pace::nominal_fps(settings.fps);
         ShowOptions {
-            presets: order.iter().map(|&i| presets[i].clone()).collect(),
+            presets: playlist.presets,
             preset: 0,
             interval,
             fade: Duration::from_secs(2),
@@ -178,7 +177,7 @@ impl ShowOptions {
             headless: false,
             tour,
             evolve,
-            chapters,
+            chapters: playlist.chapters,
             cell_types: fluoddity_core::celltypes::CellTypes::default(),
             hue_tilt: HUE_TILT,
         }

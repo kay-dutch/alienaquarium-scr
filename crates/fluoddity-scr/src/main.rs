@@ -802,10 +802,10 @@ fn main() -> Result<()> {
                 },
                 (None, None) => {
                     let play = Play::parse(&settings.play, &presets);
-                    let order = play.order(&presets, cli.seed);
-                    tracing::info!(play = play.name(), presets = order.len(), "playlist");
+                    let list = play.playlist(&presets, cli.seed);
+                    tracing::info!(play = play.name(), presets = list.presets.len(), "playlist");
                     Plan {
-                        playlist: order.iter().map(|&i| presets[i].clone()).collect(),
+                        playlist: list.presets,
                         interval: match play {
                             Play::One(_) => None,
                             _ => Some(std::time::Duration::from_secs(
@@ -813,7 +813,7 @@ fn main() -> Result<()> {
                             )),
                         },
                         tour: (play == Play::Showcase).then_some(cli.seed),
-                        chapters: play.chapters(&order, &presets),
+                        chapters: list.chapters,
                     }
                 }
             };
@@ -889,13 +889,17 @@ fn main() -> Result<()> {
                         (playlist, 0, None, None, Vec::new())
                     } else {
                         let seed = clock_seed();
-                        let order = play.order(&presets, seed);
-                        tracing::info!(play = play.name(), presets = order.len(), "playlist");
-                        let playlist = order.iter().map(|&i| presets[i].clone()).collect();
+                        let list = play.playlist(&presets, seed);
+                        tracing::info!(
+                            play = play.name(),
+                            presets = list.presets.len(),
+                            "playlist"
+                        );
+                        let playlist = list.presets;
                         // The showcase: a quick tour, not the interval.
                         let tour = (play == Play::Showcase).then_some(seed);
                         // ...with its evolution chapters.
-                        let chapters = play.chapters(&order, &presets);
+                        let chapters = list.chapters;
                         (playlist, 0, interval, tour, chapters)
                     }
                 }

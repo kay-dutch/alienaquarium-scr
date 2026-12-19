@@ -114,8 +114,37 @@ pub enum LookChoice {
 pub const EVOLUTION_LINEAGES: usize = 8;
 
 /// Where the showcase's evolution chapters fall in its tour: the 4th and
-/// the 16th world (a demo shows a birth early, and again later).
+/// the 16th world (a demo shows a birth early, and again later), for the
+/// other playlists' order (`Play::chapters`).
 pub const CHAPTERS: [usize; 2] = [3, 15];
+
+/// The showcase's chapters come after this many of its pairs (a Best world
+/// and its mutant): after the 2nd and the 8th, the 5th and the 18th world.
+pub const CHAPTER_AFTER_PAIRS: [usize; 2] = [2, 8];
+
+/// What plays, in order, and which of its places are evolution chapters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Playlist {
+    /// The worlds in playing order (a live mutant is a world of its own).
+    pub presets: Vec<Preset>,
+    /// Places in `presets` that evolve (`Show`'s chapters).
+    pub chapters: Vec<usize>,
+}
+
+/// A mutant of `parent`, bred now (`search::candidate`): its name, its
+/// caption's bracket "mutant".
+fn live_mutant(parent: &Preset, rng: &mut crate::search::Rng) -> Preset {
+    let mut saved = crate::search::candidate(parent, crate::search::Kind::Mutant, rng);
+    saved.notes = format!(
+        "A live mutant of {}. Lineage: {} \u{2192} mutant.",
+        parent.name, parent.name
+    );
+    Preset {
+        category: parent.category.clone(),
+        name: parent.name.clone(),
+        saved,
+    }
+}
 
 /// The lineages of `preset`'s world: its cohorts, all species counted.
 fn lineages(preset: &Preset) -> usize {
@@ -227,6 +256,57 @@ impl Play {
             }
             _ => shuffled(self.pool(presets), seed),
         }
+    }
+
+    /// What plays and in what order, from `seed`. The showcase: each Best
+    /// world followed by a mutant bred from it, live (the search's
+    /// mutation, from `seed`: a take can be made again), with two zoos of
+    /// the Best evolving alone after [`CHAPTER_AFTER_PAIRS`] pairs, then
+    /// everything else shuffled. The others: [`Play::order`]'s worlds.
+    pub fn playlist(&self, presets: &[Preset], seed: u64) -> Playlist {
+        use crate::showcase::shuffled;
+        if *self != Play::Showcase {
+            let order = self.order(presets, seed);
+            return Playlist {
+                chapters: self.chapters(&order, presets),
+                presets: order.iter().map(|&i| presets[i].clone()).collect(),
+            };
+        }
+        let best_pool = Play::Best.pool(presets);
+        let rest: Vec<usize> = (0..presets.len())
+            .filter(|i| !best_pool.contains(i))
+            .collect();
+        let mut best = shuffled(best_pool, seed);
+        let zoo = |i: usize| lineages(&presets[i]) >= EVOLUTION_LINEAGES;
+        // The chapters' zoos: the first two of the Best, out of the pairs.
+        let mut zoos = Vec::new();
+        while zoos.len() < CHAPTER_AFTER_PAIRS.len() {
+            let Some(k) = best.iter().position(|&i| zoo(i)) else {
+                break;
+            };
+            zoos.push(best.remove(k));
+        }
+        let mut playlist = Playlist {
+            presets: Vec::new(),
+            chapters: Vec::new(),
+        };
+        let mut rng = crate::search::Rng::new(seed ^ 0x6d75_7461_6e74);
+        for (n, &i) in best.iter().enumerate() {
+            if let Some(c) = CHAPTER_AFTER_PAIRS.iter().position(|&after| after == n)
+                && let Some(&z) = zoos.get(c)
+            {
+                playlist.chapters.push(playlist.presets.len());
+                playlist.presets.push(presets[z].clone());
+            }
+            playlist.presets.push(presets[i].clone());
+            playlist.presets.push(live_mutant(&presets[i], &mut rng));
+        }
+        playlist.presets.extend(
+            shuffled(rest, seed.wrapping_add(1))
+                .iter()
+                .map(|&i| presets[i].clone()),
+        );
+        playlist
     }
 
     /// The places in `order` (as [`Play::order`] made it) whose worlds
@@ -597,6 +677,30 @@ mod tests {
             assert!(lineages(&presets[tour[at]]) >= EVOLUTION_LINEAGES);
         }
         assert!(Play::Best.chapters(&tour, &presets).is_empty());
+        // The showcase's playlist: Best worlds each with a live mutant, two
+        // zoos evolving alone, then the rest; the same from the same seed.
+        let best = Play::Best.pool(&presets);
+        let list = Play::Showcase.playlist(&presets, 9);
+        assert_eq!(list, Play::Showcase.playlist(&presets, 9));
+        assert_eq!(list.chapters, [4, 4 + 1 + 2 * 6]);
+        for &c in &list.chapters {
+            assert!(lineages(&list.presets[c]) >= EVOLUTION_LINEAGES);
+        }
+        let paired: Vec<&Preset> = list
+            .presets
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| !list.chapters.contains(k))
+            .map(|(_, p)| p)
+            .take(2 * (best.len() - 2))
+            .collect();
+        for pair in paired.chunks(2) {
+            assert_eq!(pair[0].name, pair[1].name);
+            assert!(pair[1].saved.notes.starts_with("A live mutant"));
+            assert_ne!(pair[0].saved.configs[0].rule, pair[1].saved.configs[0].rule);
+            assert_eq!(crate::subtitles::technical(pair[1]), "mutant");
+        }
+        assert_eq!(list.presets.len(), presets.len() + best.len() - 2);
         // The showcase is everything, the best first.
         let best = Play::Best.pool(&presets);
         let tour = Play::Showcase.order(&presets, 3);
