@@ -85,6 +85,13 @@ pub const GIANTS: &[&str] = &[
     "Kelp",
     "Ribbon",
     "Anemone",
+    "Embryo",
+    "Ouroboros",
+    "Spokes",
+    "Lattice",
+    "Corona",
+    "Manta",
+    "Threads",
 ];
 
 /// The showcase pool among `presets`: every Found preset, then the
