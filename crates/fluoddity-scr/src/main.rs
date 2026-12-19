@@ -255,6 +255,33 @@ fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
     let candidates: Vec<Preset> = (0..cli.candidates)
         .map(|i| {
             let parent = parents[rng.below(parents.len())];
+            if cli.cell_types > 1 {
+                // A parent with fresh cell types: a new second rule, its
+                // mutation and ridge threshold drawn.
+                let mut saved = parent.saved.clone();
+                let types = fluoddity_core::celltypes::CellTypes {
+                    types: cli.cell_types,
+                    seed: rng.next_u64(),
+                    amount: 0.2 + 0.3 * rng.unit(),
+                    enter: (1.15 + 0.25 * rng.unit()) as f32,
+                    ..fluoddity_core::celltypes::CellTypes::default()
+                };
+                saved.cell_types = Some(types);
+                saved.notes = format!(
+                    "{} with cell types ({} {}).",
+                    parent.name, parent.category, cli.cell_types
+                );
+                let name = format!("c{}-{i:04}-{}", cli.seed, parent.name);
+                let json =
+                    serde_json::to_string_pretty(&fluoddity_core::preset::to_document(&saved))?;
+                std::fs::write(out.join(format!("{name}.json")), json)
+                    .with_context(|| format!("writing {name}.json"))?;
+                return Ok(Preset {
+                    category: "Found".to_owned(),
+                    name,
+                    saved,
+                });
+            }
             if cli.pairs {
                 // Another parent: a different species.
                 let mut other = parents[rng.below(parents.len())];

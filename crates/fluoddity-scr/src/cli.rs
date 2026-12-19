@@ -191,7 +191,8 @@ pub struct Cli {
     pub no_subtitles: bool,
 
     /// Cell types per cohort (1 = off, 2 = multicellular: particles on a
-    /// ridge of their body switch to a related rule).
+    /// ridge of their body switch to a related rule). With --search:
+    /// candidates are the `--from` presets with fresh cell types.
     #[arg(long, default_value_t = 1, value_name = "N")]
     pub cell_types: u32,
 

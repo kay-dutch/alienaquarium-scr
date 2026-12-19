@@ -33,6 +33,9 @@ pub struct SavedConfig {
     pub world: WorldSettings,
     /// The author's notes, or empty.
     pub notes: String,
+    /// Ours: the world's cell types (`crate::celltypes`), if it has them.
+    /// Upstream's files have none and write none.
+    pub cell_types: Option<crate::celltypes::CellTypes>,
 }
 
 /// A preset: shipped, or read from a file.
@@ -143,6 +146,15 @@ pub fn to_document(saved: &SavedConfig) -> Value {
     if !saved.notes.is_empty() {
         doc["notes"] = Value::String(saved.notes.clone());
     }
+    if let Some(t) = &saved.cell_types {
+        doc["cell_types"] = serde_json::json!({
+            "types": t.types,
+            "enter": t.enter,
+            "leave": t.leave,
+            "amount": t.amount,
+            "seed": t.seed,
+        });
+    }
     doc
 }
 
@@ -199,6 +211,21 @@ pub fn from_document(data: &Value, where_: &str) -> Result<SavedConfig, PresetEr
             .and_then(Boundary::from_index)
             .ok_or_else(|| err(format!("boundary_conditions {boundary} is not a BC_* mode")))?,
     };
+    // Ours, optional: cell types. Missing keys take the defaults.
+    let cell_types = raw.get("cell_types").map(|t| {
+        let d = crate::celltypes::CellTypes::default();
+        let f = |k: &str, v: f64| t.get(k).and_then(Value::as_f64).unwrap_or(v);
+        crate::celltypes::CellTypes {
+            types: t
+                .get("types")
+                .and_then(Value::as_u64)
+                .map_or(d.types, |v| v as u32),
+            enter: f("enter", f64::from(d.enter)) as f32,
+            leave: f("leave", f64::from(d.leave)) as f32,
+            amount: f("amount", d.amount),
+            seed: t.get("seed").and_then(Value::as_u64).unwrap_or(d.seed),
+        }
+    });
     Ok(SavedConfig {
         configs,
         world,
@@ -207,6 +234,7 @@ pub fn from_document(data: &Value, where_: &str) -> Result<SavedConfig, PresetEr
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned(),
+        cell_types,
     })
 }
 
@@ -349,6 +377,18 @@ fn whole(x: f64) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cell types survive the file; upstream's files have none.
+    #[test]
+    fn cell_types_round_trip() {
+        let mut saved = find("Chambers").unwrap().saved;
+        assert!(saved.cell_types.is_none());
+        let json = serde_json::to_string(&to_document(&saved)).unwrap();
+        assert!(!json.contains("cell_types"));
+        saved.cell_types = Some(crate::celltypes::CellTypes::two(42));
+        let json = serde_json::to_string(&to_document(&saved)).unwrap();
+        assert_eq!(parse(&json, "c").unwrap(), saved);
+    }
 
     #[test]
     fn every_shipped_preset_reads() {

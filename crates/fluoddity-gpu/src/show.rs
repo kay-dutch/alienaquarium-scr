@@ -283,6 +283,11 @@ impl Show {
         self.frames
     }
 
+    /// The cell types of `preset`'s world: its own, else the show's.
+    fn cell_types_of(&self, preset: &Preset) -> fluoddity_core::celltypes::CellTypes {
+        preset.saved.cell_types.unwrap_or(self.options.cell_types)
+    }
+
     /// The species of `preset`'s world: it, and the `with` ones.
     fn species(&self, preset: &Preset) -> Vec<(SimulationConfig, usize)> {
         let with: Vec<&Preset> = self.options.with.iter().collect();
@@ -303,8 +308,9 @@ impl Show {
             desk.entities,
         );
         simulation.set_layout(self.options.layout);
-        if self.options.cell_types.count() > 1 {
-            simulation.set_cell_types(self.options.cell_types);
+        let types = self.cell_types_of(&preset);
+        if types.count() > 1 {
+            simulation.set_cell_types(types);
         }
         if !self.options.with.is_empty() || preset.saved.configs.len() > 1 {
             simulation.set_species(&self.species(&preset), preset.saved.world);
@@ -337,7 +343,7 @@ impl Show {
         let Some(evolve) = self.options.evolve else {
             return;
         };
-        if self.options.cell_types.count() > 1 {
+        if self.cell_types_of(self.current()).count() > 1 {
             return;
         }
         if let (Some(n), Some(simulation)) = (evolve.lineages, &mut self.simulation) {
@@ -367,7 +373,11 @@ impl Show {
         let preset = self.current().clone();
         tracing::info!(category = %preset.category, name = %preset.name, "preset");
         let species = self.species(&preset);
+        let types = self.cell_types_of(&preset);
         if let Some(simulation) = &mut self.simulation {
+            if simulation.cell_types() != types {
+                simulation.set_cell_types(types);
+            }
             simulation.set_species(&species, preset.saved.world);
         }
         if let Some(framing) = &mut self.framing {
