@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use fluoddity_core::desk::{Desk, Rect};
 use fluoddity_core::settings::{
-    FPS_CHOICES, FramingChoice, INTERVAL_CHOICES, PaletteChoice, Play, Settings,
+    FPS_CHOICES, FramingChoice, INTERVAL_CHOICES, LookChoice, PaletteChoice, Play, Settings,
 };
 use fluoddity_gpu::offscreen::DUMP_FORMAT;
 use fluoddity_gpu::show::{Output, Show, ShowOptions};
@@ -1311,6 +1311,12 @@ const FRAMINGS: [(&str, FramingChoice); 4] = [
     ("Off", FramingChoice::Off),
 ];
 
+/// The Look popup's titles, in its order.
+const LOOKS: [(&str, LookChoice); 2] = [
+    ("Glow", LookChoice::Glow),
+    ("Membranes", LookChoice::Membranes),
+];
+
 /// The controls of the settings sheet.
 struct SheetIvars {
     window: Retained<NSWindow>,
@@ -1321,6 +1327,7 @@ struct SheetIvars {
     interval: Retained<NSPopUpButton>,
     palette: Retained<NSPopUpButton>,
     framing: Retained<NSPopUpButton>,
+    look: Retained<NSPopUpButton>,
     fps: Retained<NSPopUpButton>,
     subtitles: Retained<NSButton>,
     /// One per screen, left to right. They tick and untick freely, in any
@@ -1401,7 +1408,7 @@ impl SettingsSheet {
     fn new(settings: Settings, mtm: MainThreadMarker) -> Retained<Self> {
         let all = screens_left_to_right(mtm);
         let screen_rows = all.len().max(1).div_ceil(4);
-        let (w, h) = (440.0, 400.0 + 24.0 * (screen_rows - 1) as f64);
+        let (w, h) = (440.0, 440.0 + 24.0 * (screen_rows - 1) as f64);
         // SAFETY: a plain titled panel; the style and backing values are
         // ordinary constants.
         let window = unsafe {
@@ -1554,6 +1561,17 @@ impl SettingsSheet {
         );
 
         y -= 40.0;
+        label("Look", 20.0, y + 3.0, 140.0);
+        let look = with_items(
+            popup(160.0, y, 260.0),
+            &LOOKS.map(|(t, _)| t),
+            LOOKS
+                .iter()
+                .position(|(_, l)| *l == settings.look)
+                .unwrap_or(0),
+        );
+
+        y -= 40.0;
         label("Frame rate", 20.0, y + 3.0, 140.0);
         let fps_items: Vec<String> = FPS_CHOICES.iter().map(|f| format!("{f} fps")).collect();
         let fps_refs: Vec<&str> = fps_items.iter().map(String::as_str).collect();
@@ -1607,6 +1625,7 @@ impl SettingsSheet {
             interval,
             palette,
             framing,
+            look,
             fps,
             subtitles,
             screens,
@@ -1681,6 +1700,7 @@ impl SettingsSheet {
             framing: FRAMINGS
                 .get(index(&iv.framing))
                 .map_or(saved.framing, |(_, f)| *f),
+            look: LOOKS.get(index(&iv.look)).map_or(saved.look, |(_, l)| *l),
             fps: FPS_CHOICES
                 .get(index(&iv.fps))
                 .copied()

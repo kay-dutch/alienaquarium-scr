@@ -371,7 +371,10 @@ fn dump(
         title: settings
             .subtitles
             .then(|| (NAME.to_owned(), env!("CARGO_PKG_VERSION").to_owned())),
-        look: cli.look(),
+        look: fluoddity_core::display::Look {
+            membranes: settings.look == fluoddity_core::settings::LookChoice::Membranes,
+            ..cli.look()
+        },
         steps: cli.steps,
         layout: cli.layout.into(),
         fps,
@@ -703,7 +706,10 @@ fn main() -> Result<()> {
                     title: settings
                         .subtitles
                         .then(|| (NAME.to_owned(), env!("CARGO_PKG_VERSION").to_owned())),
-                    look: cli.look(),
+                    look: fluoddity_core::display::Look {
+                        membranes: settings.look == fluoddity_core::settings::LookChoice::Membranes,
+                        ..cli.look()
+                    },
                     steps: cli.steps,
                     layout: cli.layout.into(),
                     fps: settings.fps,

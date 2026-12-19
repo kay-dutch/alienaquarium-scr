@@ -104,7 +104,10 @@ impl ShowOptions {
             framing: settings.mood(),
             with: Vec::new(),
             title: settings.subtitles.then_some(title),
-            look: Look::default(),
+            look: Look {
+                membranes: settings.look == fluoddity_core::settings::LookChoice::Membranes,
+                ..Look::default()
+            },
             steps: 10,
             layout: Layout::default(),
             fps: settings.fps,

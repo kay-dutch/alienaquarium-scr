@@ -43,6 +43,16 @@ pub enum FramingChoice {
     Off,
 }
 
+/// How the creatures are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LookChoice {
+    /// Upstream's glow.
+    Glow,
+    /// Bodies' edges lit as skins, their insides dimmed.
+    Membranes,
+}
+
 /// What plays, as the `play` setting names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Play {
@@ -125,6 +135,8 @@ pub struct Settings {
     pub palette: PaletteChoice,
     /// Where the framing puts the bodies.
     pub framing: FramingChoice,
+    /// How the creatures are drawn.
+    pub look: LookChoice,
     /// Captions: the name at the start, each world's as it begins.
     pub subtitles: bool,
     /// Frames a second: 15, 30 or 60.
@@ -143,6 +155,7 @@ impl Default for Settings {
             interval: 3,
             palette: PaletteChoice::Animal,
             framing: FramingChoice::Rising,
+            look: LookChoice::Glow,
             subtitles: true,
             fps: 30,
             monitors: Vec::new(),
@@ -296,6 +309,7 @@ impl Settings {
              #   interval   minutes each world plays: 1, 2, 3, 5 or 10 (giants twice)\n\
              #   palette    \"animal\", \"random\" or \"rainbow\"\n\
              #   framing    \"rising\", \"falling\", \"thirds\" or \"off\"\n\
+             #   look       \"glow\" or \"membranes\"\n\
              #   subtitles  true or false\n\
              #   fps        15, 30 or 60\n\
              #   monitors   [true, false, ...] per screen left to right (missing = on)\n\n{body}"
@@ -340,6 +354,8 @@ mod tests {
         // The owner, 2026-12-18: animal palettes by default.
         assert_eq!(d.palette, PaletteChoice::Animal);
         assert_eq!(d.framing, FramingChoice::Rising);
+        // Glow until the owner has watched the membranes on screen.
+        assert_eq!(d.look, LookChoice::Glow);
         assert!(d.subtitles);
         assert_eq!(d.fps, 30);
         assert!(d.monitors.is_empty());
@@ -351,6 +367,7 @@ mod tests {
             interval: 5,
             palette: PaletteChoice::Rainbow,
             framing: FramingChoice::Off,
+            look: LookChoice::Membranes,
             subtitles: false,
             fps: 60,
             monitors: vec![true, false, true],

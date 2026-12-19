@@ -9,7 +9,7 @@ use std::cell::Cell;
 
 use anyhow::Result;
 use fluoddity_core::settings::{
-    FPS_CHOICES, FramingChoice, INTERVAL_CHOICES, PaletteChoice, Play, Settings,
+    FPS_CHOICES, FramingChoice, INTERVAL_CHOICES, LookChoice, PaletteChoice, Play, Settings,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -49,6 +49,7 @@ const ID_PALETTE: u16 = 102;
 const ID_FRAMING: u16 = 103;
 const ID_FPS: u16 = 104;
 const ID_SUBTITLES: u16 = 105;
+const ID_LOOK: u16 = 106;
 /// The screen checkboxes: `ID_SCREEN + index`.
 const ID_SCREEN: u16 = 200;
 
@@ -82,6 +83,12 @@ const FRAMINGS: [(&str, FramingChoice); 4] = [
     ("Falling", FramingChoice::Falling),
     ("Thirds", FramingChoice::Thirds),
     ("Off", FramingChoice::Off),
+];
+
+/// The Look list's titles, in its order.
+const LOOKS: [(&str, LookChoice); 2] = [
+    ("Glow", LookChoice::Glow),
+    ("Membranes", LookChoice::Membranes),
 ];
 
 /// What the project is built on, under the buttons' row.
@@ -186,6 +193,7 @@ struct Dialog {
     interval: HWND,
     palette: HWND,
     framing: HWND,
+    look: HWND,
     fps: HWND,
     subtitles: HWND,
     /// One checkbox per screen, left to right.
@@ -231,6 +239,7 @@ impl Dialog {
             framing: FRAMINGS
                 .get(selection(self.framing))
                 .map_or(s.framing, |(_, f)| *f),
+            look: LOOKS.get(selection(self.look)).map_or(s.look, |(_, l)| *l),
             fps: FPS_CHOICES
                 .get(selection(self.fps))
                 .copied()
@@ -425,8 +434,9 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
     const ROW: i32 = 34;
     let control_x = MARGIN + LABEL_W + 4;
     let control_w = WIDTH - MARGIN - control_x;
-    // Play, Each world, Colours, Framing, Frame rate, Subtitles, Screens.
-    let rows = 7;
+    // Play, Each world, Colours, Framing, Look, Frame rate, Subtitles,
+    // Screens.
+    let rows = 8;
     let all = monitors();
     let screen_rows = (all.len() as i32 - 1) / 4;
     let height = 48 + rows * ROW + 22 * screen_rows + 64;
@@ -602,6 +612,19 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         FRAMINGS.len() as i32,
     );
     y += ROW;
+    label("Look", y);
+    let look_items: Vec<String> = LOOKS.iter().map(|(t, _)| (*t).to_owned()).collect();
+    let look = combo(
+        ID_LOOK,
+        y,
+        &look_items,
+        LOOKS
+            .iter()
+            .position(|(_, l)| *l == settings.look)
+            .unwrap_or(0),
+        LOOKS.len() as i32,
+    );
+    y += ROW;
     label("Frame rate", y);
     let fps_items: Vec<String> = FPS_CHOICES.iter().map(|f| format!("{f} fps")).collect();
     let fps = combo(
@@ -709,6 +732,7 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         interval,
         palette,
         framing,
+        look,
         fps,
         subtitles,
         screens,

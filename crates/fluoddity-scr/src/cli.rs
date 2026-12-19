@@ -2,7 +2,7 @@
 //! Adapted from matrixdreams-scr / drivey-scr / NoSignal (MIT; portions
 //! copyright (c) 2026 kay-dutch).
 
-use fluoddity_core::settings::{FramingChoice, PaletteChoice, Settings};
+use fluoddity_core::settings::{FramingChoice, LookChoice, PaletteChoice, Settings};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -283,8 +283,8 @@ pub struct Cli {
 
     /// The look: upstream's glow, or membranes (bodies' edges lit as
     /// skins, insides dimmed).
-    #[arg(long, value_enum, default_value = "glow")]
-    pub look: LookArg,
+    #[arg(long, value_enum)]
+    pub look: Option<LookArg>,
 
     /// Where grid-start presets place their cohorts.
     #[arg(long, value_enum, default_value = "hex")]
@@ -396,6 +396,12 @@ impl Cli {
                 FramingArg::Off => FramingChoice::Off,
             };
         }
+        if let Some(look) = self.look {
+            s.look = match look {
+                LookArg::Glow => LookChoice::Glow,
+                LookArg::Membranes => LookChoice::Membranes,
+            };
+        }
         if let Some(fps) = self.fps {
             s.fps = fps;
         }
@@ -448,7 +454,7 @@ impl Cli {
             brightness: self.brightness,
             bloom: !self.no_bloom,
             motion_blur_samples: self.blur.max(1),
-            membranes: self.look == LookArg::Membranes,
+            membranes: self.look == Some(LookArg::Membranes),
             ..Look::default()
         }
     }
