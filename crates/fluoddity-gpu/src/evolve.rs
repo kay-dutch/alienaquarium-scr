@@ -27,6 +27,10 @@ const TRACK_SECONDS: f64 = 0.5;
 /// round after birth, children died again at once and the same slots
 /// churned).
 const GRACE: u64 = 2;
+/// Seconds a birth takes: the dying lineage's particles are reborn beside
+/// the parent a slice a frame, so its body dissolves while the bud grows
+/// (all at once, the old creature vanished in one frame).
+const BIRTH_SECONDS: f64 = 2.0;
 
 /// A mapping's state, set by its callback.
 const PENDING: u8 = 0;
@@ -116,9 +120,23 @@ impl Sample {
     }
 }
 
+/// A birth under way: where its particles go, and how much is done.
+#[derive(Debug, Clone, Copy)]
+struct Budding {
+    slot: usize,
+    centre: [f32; 2],
+    radius: f32,
+    seed: u32,
+    /// The share of the slot's particles reborn so far.
+    done: f32,
+}
+
 /// Evolution over one world.
 #[derive(Debug)]
 pub struct Evolver {
+    /// The birth under way, and the share reborn a frame.
+    budding: Option<Budding>,
+    birth_step: f32,
     policy: Policy,
     grid: Grid,
     /// Frames per generation, and frames between the two samples.
@@ -162,6 +180,8 @@ impl Evolver {
         let configs = simulation.read_configs()?;
         let slots = configs.len();
         Ok(Evolver {
+            budding: None,
+            birth_step: (1.0 / (BIRTH_SECONDS * fps)).min(1.0) as f32,
             policy,
             grid: Grid {
                 cells: [
@@ -209,6 +229,7 @@ impl Evolver {
         wait: bool,
     ) -> Result<Option<Birth>> {
         self.frame += 1;
+        self.bud(gpu, simulation);
         if self.frame + self.track == self.period {
             self.first = Some(Sample::request(gpu, simulation));
         } else if self.frame == self.period {
@@ -234,6 +255,19 @@ impl Evolver {
         self.second = None;
         let first = self.first_read.take().unwrap_or_default();
         self.judge(gpu, simulation, &first, &second)
+    }
+
+    /// The next slice of a birth under way.
+    fn bud(&mut self, gpu: &Gpu, simulation: &Simulation) {
+        let Some(b) = &mut self.budding else { return };
+        let to = (b.done + self.birth_step).min(1.0);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        simulation.respawn_part(&mut encoder, b.slot, b.centre, b.radius, b.seed, b.done..to);
+        gpu.queue.submit([encoder.finish()]);
+        b.done = to;
+        if to >= 1.0 {
+            self.budding = None;
+        }
     }
 
     /// Score both samples, select, and breed and respawn a child if one is
@@ -294,9 +328,26 @@ impl Evolver {
         let centre = verdict.centre.unwrap_or([0.0, 0.0]);
         let radius = verdict.radius.max(0.03) * 1.5;
         let seed = self.rng.next_u64() as u32;
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        simulation.respawn(&mut encoder, replacement.dead, centre, radius, seed);
-        gpu.queue.submit([encoder.finish()]);
+        // Finish a birth still under way, then start this one.
+        if let Some(b) = self.budding.take() {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            simulation.respawn_part(
+                &mut encoder,
+                b.slot,
+                b.centre,
+                b.radius,
+                b.seed,
+                b.done..1.0,
+            );
+            gpu.queue.submit([encoder.finish()]);
+        }
+        self.budding = Some(Budding {
+            slot: replacement.dead,
+            centre,
+            radius,
+            seed,
+            done: 0.0,
+        });
         self.founders[replacement.dead] = self.founders[replacement.parent];
         self.born[replacement.dead] = Some(self.rounds);
         self.generation += 1;

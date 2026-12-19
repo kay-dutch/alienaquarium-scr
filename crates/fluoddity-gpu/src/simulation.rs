@@ -675,7 +675,25 @@ impl Simulation {
         radius: f32,
         seed: u32,
     ) {
-        let range = self.slot_range(i);
+        self.respawn_part(encoder, i, centre, radius, seed, 0.0..1.0);
+    }
+
+    /// [`Simulation::respawn`] for the share `part` (0..1) of slot `i`'s
+    /// particles only, so a rebirth can be spread over frames. One call per
+    /// submit: the pass's uniforms are written by the queue.
+    pub fn respawn_part(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        i: usize,
+        centre: [f32; 2],
+        radius: f32,
+        seed: u32,
+        part: std::ops::Range<f32>,
+    ) {
+        let whole = self.slot_range(i);
+        let len = (whole.end - whole.start) as f32;
+        let at = |t: f32| whole.start + (t.clamp(0.0, 1.0) * len).round() as u32;
+        let range = at(part.start)..at(part.end);
         if range.is_empty() {
             return;
         }

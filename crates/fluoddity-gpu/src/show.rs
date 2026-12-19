@@ -144,6 +144,16 @@ impl ShowOptions {
     }
 }
 
+/// A world's caption: its name, and in brackets its technical name, or
+/// "evolving" when the show evolves its worlds.
+fn world_caption(options: &ShowOptions, preset: &Preset, with: &[&Preset]) -> Caption {
+    let caption = subtitles::of_world(preset, with);
+    match (options.evolve, caption.runs.first()) {
+        (Some(_), Some(name)) => Caption::world(&name.text, "evolving"),
+        _ => caption,
+    }
+}
+
 /// How long a page turn takes, in seconds (the owner: 2, then "shorter,
 /// maybe 1 sec").
 pub const TURN_SECONDS: f64 = 1.0;
@@ -213,7 +223,7 @@ impl Show {
             captions.show(Caption::title(name, version), 0.0, subtitles::TITLE_SECONDS);
             let with: Vec<&Preset> = options.with.iter().collect();
             captions.show(
-                subtitles::of_world(&options.presets[preset], &with),
+                world_caption(&options, &options.presets[preset], &with),
                 0.0,
                 subtitles::WORLD_SECONDS,
             );
@@ -362,8 +372,11 @@ impl Show {
             let lasts = self.slot_seconds().map_or(subtitles::WORLD_SECONDS, |s| {
                 subtitles::WORLD_SECONDS.min(s - 0.5)
             });
-            self.captions
-                .cut_in(subtitles::of_world(&preset, &with), self.time, lasts);
+            self.captions.cut_in(
+                world_caption(&self.options, &preset, &with),
+                self.time,
+                lasts,
+            );
         }
         self.next_palette();
     }
