@@ -36,7 +36,8 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
 
 ## Installing
 
-Download the latest release from the Releases page.
+Download the latest release from the
+[Releases](https://github.com/kay-dutch/alienaquarium-scr/releases) page.
 
 **Windows:** run **AlienAquarium-Setup-*version*.exe**. It installs for
 the current user, with no administrator rights needed, and can make Alien
@@ -63,10 +64,13 @@ The Options button on macOS, Settings in Windows' Screen Saver Settings:
 
 | | |
 |---|---|
-| **Play** | **Showcase** (every world as a quick tour, about ten seconds each, the best first), **Best** (the finds, aphid91's classics, the favourites and the giants, shuffled), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
+| **Play** | **Evolution** (the zoos of the best worlds, evolving: their species mutate, compete and die out), **Showcase** (a quick tour, about ten seconds a world: each of the best followed by a mutating variant of it, then the rest, with two evolution chapters on the way), **Best** (the finds, aphid91's classics, the favourites and the giants, shuffled), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
 | **Each world** | 1, 2, 3, 5 or 10 minutes (giants get twice as long). |
 | **Colours** | Animal palettes, random palettes or the rainbow. |
 | **Framing** | Where the bodies are placed: on the rising diagonal's thirds, the falling diagonal's, any third, or not moved. |
+| **Look** | Glow, or Membranes: bodies' edges lit as skins. |
+| **Speed** | Calm, Normal or Lively: how fast the worlds live. |
+| **Creature size** | Large, Normal or Fine: how big the creatures show. Fine means more and smaller creatures, and more work for the GPU. |
 | **Frame rate** | 15, 30 or 60 fps. |
 | **Subtitles** | The name at the start and each world's as it begins. |
 | **Screens** | Which monitors show it. |
@@ -119,7 +123,7 @@ cargo run --release -- --record - --play showcase --seed 7 --size 3840x2160 --fp
 
 - **[Fluoddity](https://github.com/aphid91/Fluoddity)** by aphid91 and
   **[Fluoddity-Web](https://github.com/aphid91/Fluoddity-Web)** by Jesse
-  Gelders (MIT License): the simulation and display shaders, the 131
+  Gelders (MIT License): the simulation and display shaders, the
   presets, and the logic this project ports to Rust.
 - **[Fluoddity-Core](https://github.com/aphid91/Fluoddity-Core)** by
   aphid91 (MIT License): the presets of its page, played as Classics.

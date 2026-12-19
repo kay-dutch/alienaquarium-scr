@@ -179,7 +179,8 @@ pub enum Play {
     /// for the interval.
     Best,
     /// The showcase: every preset as a quick tour, 10-12 seconds each, the
-    /// best first.
+    /// best first, each followed by a live variant of it, with evolution
+    /// chapters on the way ([`Play::playlist`]).
     Showcase,
     /// The best's zoos (eight lineages or more), each evolving for its
     /// slot.
@@ -376,8 +377,9 @@ impl Play {
 pub struct Settings {
     /// Layout version of the file.
     pub version: u32,
-    /// What plays: "best", "showcase" (a quick tour of all, the best
-    /// first), "giants", "finds", "all", or a preset's name (see [`Play`]).
+    /// What plays: "evolution", "showcase" (a quick tour of all, the best
+    /// first), "best", "giants", "finds", "all", or a preset's name (see
+    /// [`Play`]).
     pub play: String,
     /// Minutes each world plays (giants twice as long).
     pub interval: u32,

@@ -6,6 +6,7 @@ members = ["crates/fluoddity-core", "crates/fluoddity-gpu", "crates/fluoddity-sc
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/kay-dutch/alienaquarium-scr"
 
 [workspace.dependencies]
 # The versions of ../matrixdreams-scr; each crate manifest pulls in only

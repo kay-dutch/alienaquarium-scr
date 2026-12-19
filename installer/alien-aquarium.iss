@@ -15,7 +15,7 @@
 #define AppScr "AlienAquarium.scr"
 #define AppPublisher "kay-dutch"
 ; Where the repository is published.
-#define AppURL "https://github.com/kay-dutch/fluoddity-scr"
+#define AppURL "https://github.com/kay-dutch/alienaquarium-scr"
 
 [Setup]
 ; Never change this GUID: it is how Windows recognises an upgrade as the
