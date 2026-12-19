@@ -105,6 +105,21 @@ pub struct Evolve {
     pub seed: u64,
 }
 
+/// A metamorphosis under way: each slot's baked rule, before and after.
+#[derive(Debug)]
+struct Morph {
+    from: Vec<SimulationConfig>,
+    to: Vec<SimulationConfig>,
+    /// When it begins, on the show's clock, and how long it takes.
+    start: f64,
+    seconds: f64,
+    /// The blend last written to the slots, 0 to 1.
+    written: f32,
+}
+
+/// The least change of blend written to the slots (50 steps a change).
+const MORPH_STEP: f32 = 0.02;
+
 /// How long a birth's caption shows (fades included).
 const BIRTH_CAPTION_SECONDS: f64 = 3.0;
 
@@ -247,6 +262,10 @@ pub struct Show {
     /// it after the next frame.
     evolver: Option<Evolver>,
     evolve_due: bool,
+    /// The world's metamorphosis, once its rules are baked (`morph_due`:
+    /// read them after the next frame).
+    morph: Option<Morph>,
+    morph_due: bool,
     palette: Option<Palette>,
     palettes: u64,
     captions: Timeline,
@@ -291,6 +310,8 @@ impl Show {
             worlds: 0,
             evolver: None,
             evolve_due: false,
+            morph: None,
+            morph_due: false,
             queued: None,
             closing: None,
             turn_start: None,
@@ -379,6 +400,8 @@ impl Show {
         self.slot_start = self.time;
         self.turn_start = None;
         self.begin_evolution();
+        self.morph = None;
+        self.morph_due = self.current().saved.metamorph.is_some();
     }
 
     /// A new world evolves, when the show evolves: from `lineages` strong
@@ -398,6 +421,67 @@ impl Show {
             simulation.set_species(&species, lead.saved.world);
         }
         self.evolve_due = true;
+    }
+
+    /// Metamorphosis's part of a frame: after the world's first frame, read
+    /// its baked rules and bake the ones it becomes; then, a little at a
+    /// time, blend each slot's rule from the first to the second.
+    fn metamorphose(&mut self) {
+        let Some(simulation) = &mut self.simulation else {
+            return;
+        };
+        let preset = &self.options.presets[self.preset];
+        if self.morph_due {
+            self.morph_due = false;
+            let Some(m) = preset.saved.metamorph.clone() else {
+                return;
+            };
+            let mut species = fluoddity_core::ecosystem::species(
+                preset,
+                &self.options.with.iter().collect::<Vec<_>>(),
+            );
+            let from = simulation.read_configs();
+            species[0].0.rule = m.rule.clone();
+            let to = simulation.bake_rules(&species);
+            match (from, to) {
+                (Ok(from), Ok(to)) if from.len() == to.len() => {
+                    tracing::info!(
+                        slots = from.len(),
+                        start = m.start,
+                        seconds = m.seconds,
+                        "metamorphosis"
+                    );
+                    self.morph = Some(Morph {
+                        from,
+                        to,
+                        start: self.slot_start + m.start,
+                        seconds: m.seconds,
+                        written: 0.0,
+                    });
+                }
+                (Err(e), _) | (_, Err(e)) => tracing::warn!(error = %e, "metamorphosis"),
+                _ => tracing::warn!("metamorphosis: the worlds' slots differ"),
+            }
+            return;
+        }
+        let Some(morph) = &mut self.morph else { return };
+        let t = ((self.time - morph.start) / morph.seconds).clamp(0.0, 1.0);
+        // Smooth in and out; written when it has moved enough to matter.
+        let s = (t * t * (3.0 - 2.0 * t)) as f32;
+        if (s - morph.written).abs() < MORPH_STEP && !(s == 1.0 && morph.written < 1.0) {
+            return;
+        }
+        morph.written = s;
+        for (i, (a, b)) in morph.from.iter().zip(&morph.to).enumerate() {
+            let mut slot = a.clone();
+            slot.rule = a
+                .rule
+                .iter()
+                .zip(&b.rule)
+                .map(|(x, y)| x + (y - x) * f64::from(s))
+                .collect();
+            simulation.set_slot(i, &slot);
+        }
     }
 
     /// Whether the world playing is one of the tour's evolution chapters.
@@ -452,6 +536,8 @@ impl Show {
         }
         self.worlds += 1;
         self.begin_evolution();
+        self.morph = None;
+        self.morph_due = self.current().saved.metamorph.is_some();
         if self.options.title.is_some() {
             // Over the old world's name; in the tour, gone before the
             // next world comes.
@@ -680,6 +766,7 @@ impl Show {
                 "running"
             );
         }
+        self.metamorphose();
         let birth = self.evolve(gpu);
         if let Some(b) = birth
             && self.options.title.is_some()

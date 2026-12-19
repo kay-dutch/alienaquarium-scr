@@ -131,6 +131,23 @@ pub struct Playlist {
     pub chapters: Vec<usize>,
 }
 
+/// The world `preset` was bred from by mutation alone, its lineage's root
+/// ("Lineage: Watchers → s10-0006 (mutant)." names Watchers), if it is a
+/// find of that kind (not a fresh rule, not an ecosystem's pair).
+fn mutant_of(preset: &Preset) -> Option<&str> {
+    let lineage = preset.saved.notes.split("Lineage:").nth(1)?;
+    let mut steps = lineage.split('\u{2192}');
+    let root = steps.next()?.trim();
+    let mut any = false;
+    for step in steps {
+        if !step.trim().trim_end_matches('.').ends_with("(mutant)") {
+            return None;
+        }
+        any = true;
+    }
+    (any && !root.contains('+')).then_some(root)
+}
+
 /// A mutant of `parent`, bred now (`search::candidate`): its name, its
 /// caption's bracket "mutant".
 fn live_mutant(parent: &Preset, rng: &mut crate::search::Rng) -> Preset {
@@ -291,6 +308,30 @@ impl Play {
             chapters: Vec::new(),
         };
         let mut rng = crate::search::Rng::new(seed ^ 0x6d75_7461_6e74);
+        // A Best world with kept mutants among the Best (finds bred from
+        // it by mutation alone) is paired with one of them, which then
+        // does not play again on its own; the others pair with a live one.
+        // A world is a partner or leads a pair, never both (lineages chain:
+        // Blanket -> Ribbon -> Ouroboros).
+        let mut partner = std::collections::HashMap::new();
+        let mut used = std::collections::HashSet::new();
+        for &i in &best {
+            if used.contains(&i) {
+                continue;
+            }
+            let kept: Vec<usize> = best
+                .iter()
+                .copied()
+                .filter(|&k| k != i && !used.contains(&k) && !partner.contains_key(&k))
+                .filter(|&k| mutant_of(&presets[k]) == Some(presets[i].name.as_str()))
+                .collect();
+            if !kept.is_empty() {
+                let k = kept[rng.below(kept.len())];
+                partner.insert(i, k);
+                used.insert(k);
+            }
+        }
+        best.retain(|i| !used.contains(i));
         for (n, &i) in best.iter().enumerate() {
             if let Some(c) = CHAPTER_AFTER_PAIRS.iter().position(|&after| after == n)
                 && let Some(&z) = zoos.get(c)
@@ -299,7 +340,10 @@ impl Play {
                 playlist.presets.push(presets[z].clone());
             }
             playlist.presets.push(presets[i].clone());
-            playlist.presets.push(live_mutant(&presets[i], &mut rng));
+            playlist.presets.push(match partner.get(&i) {
+                Some(&k) => presets[k].clone(),
+                None => live_mutant(&presets[i], &mut rng),
+            });
         }
         playlist.presets.extend(
             shuffled(rest, seed.wrapping_add(1))
@@ -692,15 +736,43 @@ mod tests {
             .enumerate()
             .filter(|(k, _)| !list.chapters.contains(k))
             .map(|(_, p)| p)
-            .take(2 * (best.len() - 2))
+            .take(list.presets.len() - list.chapters.len() - (presets.len() - best.len()))
             .collect();
+        let mut kept_pairs = 0;
         for pair in paired.chunks(2) {
-            assert_eq!(pair[0].name, pair[1].name);
-            assert!(pair[1].saved.notes.starts_with("A live mutant"));
             assert_ne!(pair[0].saved.configs[0].rule, pair[1].saved.configs[0].rule);
-            assert_eq!(crate::subtitles::technical(pair[1]), "mutant");
+            if pair[0].name == pair[1].name {
+                assert!(pair[1].saved.notes.starts_with("A live mutant"));
+                assert_eq!(crate::subtitles::technical(pair[1]), "mutant");
+            } else {
+                assert_eq!(mutant_of(pair[1]), Some(pair[0].name.as_str()));
+                kept_pairs += 1;
+            }
         }
-        assert_eq!(list.presets.len(), presets.len() + best.len() - 2);
+        assert!(kept_pairs >= 1);
+        // Each kept partner plays once: two worlds fewer than all live.
+        assert_eq!(
+            list.presets.len(),
+            presets.len() + best.len() - 2 - 2 * kept_pairs
+        );
+        // Watchers' pair is one of its kept mutants, which plays once.
+        let kept = ["Frogspawn", "Fantails", "Watchcells", "Leviathan"];
+        let at = list
+            .presets
+            .iter()
+            .position(|p| p.name == "Watchers")
+            .unwrap();
+        let next = &list.presets[at + 1];
+        assert!(kept.contains(&next.name.as_str()), "{}", next.name);
+        assert_eq!(
+            list.presets.iter().filter(|p| p.name == next.name).count(),
+            1
+        );
+        assert_eq!(mutant_of(next), Some("Watchers"));
+        assert_eq!(
+            mutant_of(crate::preset::find("Tadpoles").as_ref().unwrap()),
+            None
+        );
         // The showcase is everything, the best first.
         let best = Play::Best.pool(&presets);
         let tour = Play::Showcase.order(&presets, 3);

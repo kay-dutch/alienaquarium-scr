@@ -674,6 +674,27 @@ impl Simulation {
         Ok(configs)
     }
 
+    /// The baked slots (each cohort's mutation in its rule) a world of
+    /// `species` would have, read back without touching the particles: its
+    /// slots uploaded and baked, read, then the playing species' slots
+    /// uploaded again (baked before the next sub-step). For metamorphosis:
+    /// the rules a world becomes, slot for slot (`species` must make as
+    /// many slots as the playing ones).
+    pub fn bake_rules(
+        &mut self,
+        species: &[(SimulationConfig, usize)],
+    ) -> anyhow::Result<Vec<SimulationConfig>> {
+        let playing = std::mem::replace(&mut self.species, species.to_vec());
+        self.upload_configs();
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.record_rule_bake(&mut encoder);
+        self.queue.submit([encoder.finish()]);
+        let baked = self.read_configs();
+        self.species = playing;
+        self.upload_configs();
+        baked
+    }
+
     /// Write slot `i` as `config` is, rule included, with NO bake: the rule
     /// given is the one its particles obey from the next sub-step (for
     /// evolution: a child's rule, mutated on the host from a parent's baked

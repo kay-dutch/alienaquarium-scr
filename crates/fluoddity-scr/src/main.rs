@@ -305,6 +305,8 @@ fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
             }
             let kind = if rng.unit() < cli.fresh {
                 Kind::Fresh
+            } else if cli.variants {
+                Kind::Variant
             } else {
                 Kind::Mutant
             };
@@ -313,10 +315,10 @@ fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
                 "s{}-{:04}-{}-{}",
                 cli.seed,
                 i,
-                if kind == Kind::Fresh {
-                    "fresh"
-                } else {
-                    "mutant"
+                match kind {
+                    Kind::Fresh => "fresh",
+                    Kind::Mutant => "mutant",
+                    Kind::Variant => "variant",
                 },
                 parent.name
             );

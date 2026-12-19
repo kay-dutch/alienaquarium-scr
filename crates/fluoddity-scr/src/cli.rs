@@ -191,6 +191,11 @@ pub struct Cli {
     #[arg(long, default_value_t = 0.5, value_name = "0-1")]
     pub fresh: f64,
 
+    /// With --search: the mutants are gentle variants (the rule alone
+    /// changed a little: the showcase's pairs, metamorphosis).
+    #[arg(long)]
+    pub variants: bool,
+
     /// Also read the presets in DIR (*.json, as written by --search).
     #[arg(long, value_name = "DIR")]
     pub preset_dir: Option<PathBuf>,

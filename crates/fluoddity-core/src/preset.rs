@@ -36,6 +36,22 @@ pub struct SavedConfig {
     /// Ours: the world's cell types (`crate::celltypes`), if it has them.
     /// Upstream's files have none and write none.
     pub cell_types: Option<crate::celltypes::CellTypes>,
+    /// Ours: a metamorphosis, if the world has one. Upstream's files have
+    /// none and write none.
+    pub metamorph: Option<Metamorph>,
+}
+
+/// A metamorphosis: the lead species' rule blends, while the world runs,
+/// into another (a gentle variant's, whose bodies swim where the first's
+/// sit still), from `start` seconds into the world over `seconds`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Metamorph {
+    /// The rule it becomes.
+    pub rule: Vec<f64>,
+    /// Seconds into the world the change begins.
+    pub start: f64,
+    /// Seconds the change takes.
+    pub seconds: f64,
 }
 
 /// A preset: shipped, or read from a file.
@@ -152,6 +168,13 @@ pub fn to_document(saved: &SavedConfig) -> Value {
     if !saved.notes.is_empty() {
         doc["notes"] = Value::String(saved.notes.clone());
     }
+    if let Some(m) = &saved.metamorph {
+        doc["metamorph"] = serde_json::json!({
+            "rule": m.rule,
+            "start": m.start,
+            "seconds": m.seconds,
+        });
+    }
     if let Some(t) = &saved.cell_types {
         doc["cell_types"] = serde_json::json!({
             "types": t.types,
@@ -235,6 +258,24 @@ pub fn from_document(data: &Value, where_: &str) -> Result<SavedConfig, PresetEr
             seed: t.get("seed").and_then(Value::as_u64).unwrap_or(d.seed),
         }
     });
+    // Ours, optional: a metamorphosis (a rule of the lead's length).
+    let metamorph = match raw.get("metamorph") {
+        None => None,
+        Some(m) => {
+            let rule = m
+                .get("rule")
+                .and_then(Value::as_array)
+                .and_then(|r| r.iter().map(Value::as_f64).collect::<Option<Vec<f64>>>())
+                .filter(|r| r.len() == configs[0].rule.len() && r.iter().all(|x| x.is_finite()))
+                .ok_or_else(|| err("\"metamorph.rule\" is not a rule".into()))?;
+            let f = |k: &str, v: f64| m.get(k).and_then(Value::as_f64).unwrap_or(v);
+            Some(Metamorph {
+                rule,
+                start: f("start", 20.0).max(0.0),
+                seconds: f("seconds", 30.0).max(1.0),
+            })
+        }
+    };
     Ok(SavedConfig {
         configs,
         world,
@@ -244,6 +285,7 @@ pub fn from_document(data: &Value, where_: &str) -> Result<SavedConfig, PresetEr
             .unwrap_or("")
             .to_owned(),
         cell_types,
+        metamorph,
     })
 }
 
@@ -399,6 +441,30 @@ mod tests {
         saved.cell_types = Some(crate::celltypes::CellTypes::two(42));
         let json = serde_json::to_string(&to_document(&saved)).unwrap();
         assert_eq!(parse(&json, "c").unwrap(), saved);
+    }
+
+    #[test]
+    fn metamorph_round_trip() {
+        let mut saved = find("Stars").unwrap().saved;
+        assert!(saved.metamorph.is_none());
+        assert!(
+            !serde_json::to_string(&to_document(&saved))
+                .unwrap()
+                .contains("metamorph")
+        );
+        let mut rule = saved.configs[0].rule.clone();
+        rule[3] += 0.25;
+        saved.metamorph = Some(Metamorph {
+            rule,
+            start: 15.0,
+            seconds: 40.0,
+        });
+        let json = serde_json::to_string(&to_document(&saved)).unwrap();
+        assert_eq!(parse(&json, "m").unwrap(), saved);
+        // A rule of the wrong length is refused.
+        let mut doc = to_document(&saved);
+        doc["metamorph"]["rule"] = serde_json::json!([1.0, 2.0]);
+        assert!(from_document(&doc, "m").is_err());
     }
 
     #[test]

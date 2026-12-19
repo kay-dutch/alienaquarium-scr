@@ -95,6 +95,7 @@ pub fn from_document(data: &Value, where_: &str) -> Result<SavedConfig, PresetEr
             .unwrap_or("")
             .to_owned(),
         cell_types: None,
+        metamorph: None,
     })
 }
 
