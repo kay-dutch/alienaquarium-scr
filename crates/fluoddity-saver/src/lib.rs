@@ -51,7 +51,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSArray, NSDictionary, NSDistributedNotificationCenter, NSNotification, NSNumber, NSObject,
     NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString,
-    NSTimeInterval,
+    NSTimeInterval, NSURL,
 };
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
 use objc2_screen_saver::ScreenSaverView;
@@ -1392,6 +1392,14 @@ define_class!(
             self.close();
         }
 
+        #[unsafe(method(patreon:))]
+        fn patreon(&self, _sender: Option<&AnyObject>) {
+            if let Some(url) = NSURL::URLWithString(&NSString::from_str(PATREON_URL)) {
+                let opened = NSWorkspace::sharedWorkspace().openURL(&url);
+                tracing::info!(url = PATREON_URL, opened, "support link");
+            }
+        }
+
         /// A timed look at whether System Settings shows the sheet; `stage`
         /// is the delay as text.
         #[unsafe(method(checkShown:))]
@@ -1714,6 +1722,27 @@ impl SettingsSheet {
         let save = button("Save", w - 116.0, sel!(save:));
         save.setKeyEquivalent(&NSString::from_str("\r"));
         cancel.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+
+        // Under the buttons, small: the support link (as in the author's
+        // other screen savers).
+        // SAFETY: the target is `this`, kept alive like the buttons above.
+        let link = unsafe {
+            NSButton::buttonWithTitle_target_action(
+                &NSString::from_str("Support this project on Patreon"),
+                Some(&this),
+                Some(sel!(patreon:)),
+                mtm,
+            )
+        };
+        link.setBordered(false);
+        link.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        link.setContentTintColor(Some(&NSColor::linkColor()));
+        link.setAlignment(NSTextAlignment::Right);
+        link.setFrame(NSRect::new(
+            NSPoint::new(w - 216.0, 8.0),
+            NSSize::new(200.0, 22.0),
+        ));
+        content.addSubview(&link);
 
         // Bottom left, small: what it is built on.
         let note = NSTextField::wrappingLabelWithString(
@@ -2161,3 +2190,6 @@ unsafe extern "C" fn register_class() {
 #[used]
 #[unsafe(link_section = "__DATA,__mod_init_func")]
 static REGISTER_CLASS: unsafe extern "C" fn() = register_class;
+
+/// Where the support link goes (as in the author's other screen savers).
+const PATREON_URL: &str = "https://patreon.com/k_dutch";

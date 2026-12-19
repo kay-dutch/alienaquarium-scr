@@ -16,7 +16,8 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, CreateFontW, DEFAULT_CHARSET,
     DEFAULT_PITCH, DeleteObject, EnumDisplayMonitors, FF_DONTCARE, FW_BOLD, FW_NORMAL,
-    GetMonitorInfoW, HBRUSH, HDC, HFONT, HMONITOR, MONITORINFO, OUT_DEFAULT_PRECIS,
+    GetMonitorInfoW, GetSysColorBrush, HBRUSH, HDC, HFONT, HMONITOR, MONITORINFO,
+    OUT_DEFAULT_PRECIS, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{
@@ -24,22 +25,29 @@ use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
     CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CBS_DROPDOWNLIST, CreateWindowExW,
     DC_HASDEFID, DM_GETDEFID, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
-    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HMENU, IDC_ARROW, IDCANCEL, IDOK,
-    IsDialogMessageW, LoadCursorW, MB_ICONERROR, MB_OK, MONITORINFOF_PRIMARY, MSG, MessageBoxW,
-    PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL, SendMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD,
-    WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HCURSOR, HMENU, IDC_ARROW, IDC_HAND,
+    IDCANCEL, IDOK, IsDialogMessageW, LoadCursorW, MB_ICONERROR, MB_OK, MONITORINFOF_PRIMARY, MSG,
+    MessageBoxW, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL,
+    SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_SETCURSOR, WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_OVERLAPPED,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 /// Static-control styles (`winuser.h`; windows-sys keeps them in a
 /// module of their own).
 const SS_LEFT: WINDOW_STYLE = 0x0000;
 const SS_CENTER: WINDOW_STYLE = 0x0001;
+const SS_RIGHT: WINDOW_STYLE = 0x0002;
+/// A static control that reports clicks (`STN_CLICKED`, code 0).
+const SS_NOTIFY: WINDOW_STYLE = 0x0100;
+/// The support link's address (as in the author's other screen savers).
+const PATREON: &str = "https://patreon.com/k_dutch";
 /// `BST_CHECKED`.
 const CHECKED: usize = 1;
 
@@ -53,6 +61,7 @@ const ID_SUBTITLES: u16 = 105;
 const ID_LOOK: u16 = 106;
 const ID_SPEED: u16 = 107;
 const ID_SIZE: u16 = 108;
+const ID_LINK: u16 = 109;
 /// The screen checkboxes: `ID_SCREEN + index`.
 const ID_SCREEN: u16 = 200;
 
@@ -218,6 +227,9 @@ struct Dialog {
     subtitles: HWND,
     /// One checkbox per screen, left to right.
     screens: Vec<HWND>,
+    /// "Support this project on Patreon", in blue, with a hand cursor.
+    link: HWND,
+    hand: HCURSOR,
     fonts: Vec<HFONT>,
     /// What the dialog started from.
     settings: Settings,
@@ -369,9 +381,51 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     // SAFETY: our own live window.
                     unsafe { DestroyWindow(hwnd) };
                 }
+                (ID_LINK, 0) => {
+                    let (verb, url) = (wide("open"), wide(PATREON));
+                    // SAFETY: NUL-terminated strings; null parameters are
+                    // allowed.
+                    unsafe {
+                        ShellExecuteW(
+                            hwnd,
+                            verb.as_ptr(),
+                            url.as_ptr(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                    tracing::info!(url = PATREON, "support link");
+                }
                 _ => {}
             }
             0
+        }
+        WM_CTLCOLORSTATIC => {
+            // The link in blue on the dialog's background.
+            if state.is_some_and(|d| lparam as HWND == d.link) {
+                let hdc = wparam as HDC;
+                // SAFETY: `hdc` is the device context the system passes
+                // for the static control being painted.
+                unsafe {
+                    SetTextColor(hdc, 0x00cc_6600);
+                    SetBkMode(hdc, TRANSPARENT as i32);
+                    return GetSysColorBrush(COLOR_BTNFACE) as LRESULT;
+                }
+            }
+            // SAFETY: forwarding to the default procedure.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_SETCURSOR => {
+            if let Some(d) = state
+                && wparam as HWND == d.link
+            {
+                // SAFETY: a cursor handle loaded in `run`.
+                unsafe { SetCursor(d.hand) };
+                return 1;
+            }
+            // SAFETY: forwarding to the default procedure.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         DM_GETDEFID => (IDOK as LRESULT) | ((DC_HASDEFID as LRESULT) << 16),
         WM_CLOSE => {
@@ -401,7 +455,7 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         (GetModuleHandleW(std::ptr::null()), GetDpiForSystem())
     };
     let scale = |x: i32| x * dpi as i32 / 96;
-    let font = |points: i32, weight: i32| -> HFONT {
+    let font = |points: i32, weight: i32, underline: bool| -> HFONT {
         let face = wide("Segoe UI");
         // SAFETY: a NUL-terminated face name; the other arguments are
         // plain numbers.
@@ -413,7 +467,7 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
                 0,
                 weight,
                 0,
-                0,
+                u32::from(underline),
                 0,
                 u32::from(DEFAULT_CHARSET),
                 u32::from(OUT_DEFAULT_PRECIS),
@@ -424,9 +478,10 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
             )
         }
     };
-    let normal = font(9, FW_NORMAL as i32);
-    let bold = font(11, FW_BOLD as i32);
-    let fine = font(8, FW_NORMAL as i32);
+    let normal = font(9, FW_NORMAL as i32, false);
+    let bold = font(11, FW_BOLD as i32, false);
+    let fine = font(8, FW_NORMAL as i32, false);
+    let underlined = font(8, FW_NORMAL as i32, true);
 
     let class_name = wide("AlienAquariumConfigure");
     // SAFETY: the class name outlives the registration call; the
@@ -463,7 +518,7 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
     let rows = 10;
     let all = monitors();
     let screen_rows = (all.len() as i32 - 1) / 4;
-    let height = 48 + rows * ROW + 22 * screen_rows + 64;
+    let height = 48 + rows * ROW + 22 * screen_rows + 64 + 26;
 
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
     let ex_style: WINDOW_EX_STYLE = WS_EX_DLGMODALFRAME;
@@ -774,6 +829,21 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         button_w,
         28,
     );
+    // Under the buttons, right-aligned: the support link.
+    let link = child(
+        "STATIC",
+        "Support this project on Patreon",
+        SS_RIGHT | SS_NOTIFY,
+        ID_LINK,
+        WIDTH - MARGIN - 220,
+        y + 54,
+        220,
+        18,
+    );
+    // SAFETY: a live child and a font that outlives the window.
+    unsafe { SendMessageW(link, WM_SETFONT, underlined as usize, 1) };
+    // SAFETY: a stock cursor.
+    let hand = unsafe { LoadCursorW(std::ptr::null_mut(), IDC_HAND) };
 
     let dialog = Box::new(Dialog {
         play,
@@ -788,7 +858,9 @@ pub fn run(parent: Option<isize>) -> Result<bool> {
         fps,
         subtitles,
         screens,
-        fonts: vec![normal, bold, fine],
+        link,
+        hand,
+        fonts: vec![normal, bold, fine, underlined],
         settings,
         saved: Cell::new(false),
     });
