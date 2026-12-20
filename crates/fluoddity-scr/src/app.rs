@@ -831,7 +831,7 @@ impl ApplicationHandler<Tick> for App {
         if !self.exits_on_input() {
             tracing::info!(
                 windows = self.screens.len(),
-                "windows open; n or Space the next preset, p the previous, r restart, t trail view, b motion blur, c another palette, a animal or random palettes, w the rainbow, Esc quits"
+                "windows open; n or Space the next preset, p the previous, r restart, t trail view, b motion blur, c another palette, a animal or random palettes, w the rainbow, m the colour merge, Esc quits"
             );
         }
     }
@@ -948,6 +948,14 @@ impl ApplicationHandler<Tick> for App {
                         self.show.use_palettes(kind, clock_seed());
                     }
                     Key::Character(c) if c == "w" => self.show.rainbow(),
+                    Key::Character(c) if c == "m" => {
+                        // Off, or back to the strength it started with
+                        // (full when it started off).
+                        let start = self.options.show.merge_colours;
+                        let on = if start > 0.0 { start } else { 1.0 };
+                        let now = self.show.merge_colours() > 0.0;
+                        self.show.set_merge_colours(if now { 0.0 } else { on });
+                    }
                     Key::Character(c) if c == "b" => {
                         let look = self.show.look_mut();
                         look.motion_blur_samples =

@@ -79,11 +79,20 @@ pub struct ShowOptions {
     /// The hue tilt: colours drift this many turns either way across the
     /// desk, so their bands lie along the rising diagonal; 0 off.
     pub hue_tilt: f32,
+    /// The colour merge's strength (0 off, up to 1): a creature two
+    /// species merged into takes one colour (`Display::merge_colours`).
+    pub merge_colours: f32,
 }
 
 /// The show's hue tilt (the owner: colours should gently follow the rising
 /// diagonal).
 pub const HUE_TILT: f32 = 0.1;
+
+/// The colour merge's strength: a body whose particles' hues spread round
+/// the wheel (after merges, metamorphoses) moves halfway to their mean,
+/// so it shows a colour rather than grey (the owner: full strength "really
+/// bright and rainbowy", half "pretty good").
+pub const MERGE_COLOURS: f32 = 0.5;
 
 /// How worlds evolve (`fluoddity_core::evolution`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -189,6 +198,7 @@ impl ShowOptions {
             chapters: playlist.chapters,
             cell_types: fluoddity_core::celltypes::CellTypes::default(),
             hue_tilt: HUE_TILT,
+            merge_colours: MERGE_COLOURS,
         }
     }
 }
@@ -567,6 +577,17 @@ impl Show {
         self.queued = Some(self.preset as isize + 1);
     }
 
+    /// The colour merge's strength ([`ShowOptions::merge_colours`]; 0 off).
+    pub fn merge_colours(&self) -> f32 {
+        self.options.merge_colours
+    }
+
+    /// Set the colour merge's strength, from the next frame.
+    pub fn set_merge_colours(&mut self, strength: f32) {
+        self.options.merge_colours = strength.clamp(0.0, 1.0);
+        tracing::info!(strength = self.options.merge_colours, "colour merge");
+    }
+
     /// The previous preset, from the next frame (with a page turn).
     pub fn previous(&mut self) {
         self.queued = Some(self.preset as isize - 1);
@@ -736,6 +757,7 @@ impl Show {
             .filter_map(|(o, view)| {
                 o.display.palette.clone_from(&self.palette);
                 o.display.hue_tilt = self.options.hue_tilt;
+                o.display.merge_colours = self.options.merge_colours;
                 o.display.page_turn = turn;
                 let mine = o.index == reference;
                 o.display.set_caption(caption.filter(|_| mine).map(|c| c.0));

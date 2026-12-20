@@ -17,63 +17,20 @@
 // flip between the two and compare. Here, both toggles are immediate.
 #include "common.wgsl"
 
-// HOW MANY SLOTS RIDE THE APPEARANCE TABLE. Must equal `SLOT_COUNT` in
-// `sand/palette.ts`, which is the length of the ConfigData array and therefore
-// the range a particle's config_index can take; `shaders.test.ts` asserts they
-// agree. A mismatch would colour the materials above the cut from whatever
-// followed the array in memory.
-const SWATCH_COLOR_COUNT: i32 = 40;
+// fluoddity-scr: `SWATCH_COLOR_COUNT` is in camBrushUniforms.wgsl now.
 
-// THE THREE COLOUR MODES. Mirrored from `sand/colorMode.ts`, whose
-// `colorModeIndex` produces exactly these; shaders.test.ts pins the pair.
-//
-// Zero is BEHAVIOR so that a uniform which failed to be written (all zeroes)
-// renders the original look rather than an unrecognised mode.
-const MODE_BEHAVIOR: i32 = 0;
-const MODE_COHORT: i32   = 1;
-const MODE_SWATCH: i32   = 2;
+// fluoddity-scr: the colour modes are in camBrushUniforms.wgsl now.
 
-struct CamBrushUniforms {
-    canvas_res : vec4f,   // xy: canvas size   zw: window size
-    camera     : vec4f,   // xy: pan   z: zoom   w: fluoddity-scr: hue tilt (turns)
-    // x: sprite_size   y: particle_alpha
-    // zw: fluoddity-scr: the framing shift (world units), 0 = none
-    //
-    // `z` HELD ONE COLOUR SENSITIVITY FOR THE WHOLE FRAME, taken from the
-    // master slot. It is unwritten now that every slot carries its own -- see
-    // the table below. Left empty rather than reused so a stale read is a
-    // visible zero rather than a plausible wrong number.
-    sprite     : vec4f,
-    // x: color_mode(i)   y: highlighted cohort (< 0 = none)
-    // z: fluoddity-scr: palette stops in use(i), 0 = the HSV wheel
-    // w: fluoddity-scr: half the palette's blend width, in turns
-    flags      : vec4f,
-    // ONE SLOT'S WHOLE APPEARANCE PER ENTRY, indexed by config_index:
-    //
-    //   xy  hue and saturation, the authored swatch colour (Swatch mode)
-    //   z   color_sensitivity, the coefficient A  (the two signal modes)
-    //   w   color_offset, the bias B              (the two signal modes)
-    //
-    // A vec4f array rather than a vec2f one because a uniform array's elements
-    // are padded to 16 bytes each in the std140-style layout WGSL uses for the
-    // `uniform` address space -- declaring it as vec2f would reserve the same
-    // memory while making the stride a lie. Saying vec4f kept the shape honest,
-    // and left exactly the room the two coefficients needed when appearance
-    // became per-config: all four lanes are data now.
-    swatches   : array<vec4f, 40>,
-    // fluoddity-scr: the palette the signal modes read hue through instead of
-    // the HSV wheel: `palette_count()` stops, rgb in xyz, in w where each
-    // one's share of the hue circle starts (ascending), blended into each
-    // other at the boundaries (see `palette_color`).
-    palette    : array<vec4f, 16>,
-}
+#include "camBrushUniforms.wgsl"
 
 @group(0) @binding(0) var<uniform> u : CamBrushUniforms;
 // READ-ONLY, in the VERTEX STAGE. A vertex stage cannot write storage at all,
 // so `read` is not a choice here.
 @group(0) @binding(1) var<storage, read> entities : array<Entity>;
+// fluoddity-scr: the colour field (`colourField.wgsl`), read in the vertex
+// stage only when the merge is on.
+@group(0) @binding(2) var<storage, read> field : array<i32>;
 
-fn color_mode() -> i32 { return bitcast<i32>(u.flags.x); }
 
 // One slot's appearance entry, clamped into the table.
 //
@@ -112,10 +69,7 @@ fn hue_coefficients(index: i32) -> vec2f {
 // second lane could only ever disagree with this one.
 fn highlighted_cohort() -> f32 { return u.flags.y; }
 
-// How far apart consecutive cohorts land on the hue wheel. Three quarters of a
-// turn separates neighbours without the arbitrary jumble a hash gives, and hue
-// is periodic so it wraps on its own -- no normalizing by the cohort count.
-const COHORT_COLOR_CONSTANT: f32 = 0.75;
+// fluoddity-scr: `COHORT_COLOR_CONSTANT` is in camBrushUniforms.wgsl now.
 
 // THE TWO HIGHLIGHT KNOBS. Both describe what a particle OUTSIDE the
 // highlighted cohort KEEPS, so both run 0..1 and 1.0 is "no effect" -- setting
@@ -144,6 +98,9 @@ struct VsOut {
     // rather than re-read in the fragment stage because the entity buffer is
     // bound to the VERTEX stage only -- see the binding's note.
     @location(3) @interpolate(flat) config_index : i32,
+    // fluoddity-scr: the particle's hue in the signal modes (before the
+    // tilt), moved toward its neighbourhood's by the colour merge.
+    @location(4) @interpolate(flat) hue : f32,
 }
 
 // Rotate a local offset into the entity's velocity frame, so the sprite is
@@ -179,6 +136,7 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
         // Nothing is rasterized from this vertex anyway; this keeps the struct
         // fully written rather than leaving one field to whatever was there.
         dead.config_index = 0;
+        dead.hue = 0.0;
         return dead;
     }
 
@@ -245,7 +203,35 @@ fn vs_main(@builtin(vertex_index) vertex_id : u32,
     out.pos_vel = vec4f(entity_pos, entity_vel);
     out.col_params = e_col_params(e);
     out.config_index = e_config_index(e);
+    out.hue = merged_hue(e_pos(e), signal_hue(out.col_params, out.config_index));
     return out;
+}
+
+// fluoddity-scr: THE COLOUR MERGE. `own` (the particle's hue, turns) moved
+// toward the circular mean of the hues around `p` in the colour field,
+// bilinearly between the four nearest cells. A body whose particles' hues
+// spread round the wheel adds up to grey on screen; moved toward their mean
+// it takes one colour, its variety kept in what is left of each own hue.
+// Not in haze (few particles), nor where the hues cancel out (no mean).
+fn merged_hue(p: vec2f, own: f32) -> f32 {
+    if (!merge_on() || color_mode() == MODE_SWATCH) { return own; }
+    let c = field_coord(p) - 0.5;
+    let i = vec2i(floor(c));
+    let f = c - floor(c);
+    var sum = vec3f(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2i(k & 1, k >> 1);
+        let w = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
+        let at = field_index(i + o);
+        sum += w * vec3f(f32(field[at]), f32(field[at + 1u]), f32(field[at + 2u]) * FIELD_SCALE);
+    }
+    if (sum.z <= 0.0) { return own; }
+    let agree = length(sum.xy) / sum.z;            // 0 cancelled .. 1 one hue
+    let count = sum.z / FIELD_SCALE;               // particles, bilinearly
+    let w = u.merge.y * smoothstep(0.08, 0.25, agree) * smoothstep(4.0, 16.0, count);
+    let mean = atan2(sum.y, sum.x) / 6.2831853;
+    let d = mean - own;
+    return own + w * (d - round(d));
 }
 
 // Duplicated from camera.wgsl deliberately -- the GLSL duplicates it too
@@ -344,13 +330,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
         hue = picked.x;
         saturation = picked.y;
     } else {
-        // ONE LOOKUP FOR BOTH SIGNAL MODES, which is what keeps them honestly
-        // the same expression over two different signals.
-        let ab = hue_coefficients(in.config_index);
-        let signal = select(in.col_params.x,
-                            in.col_params.y * COHORT_COLOR_CONSTANT,
-                            mode == MODE_COHORT);
-        hue = ab.x * signal + ab.y;
+        // fluoddity-scr: `hue = A * signal + B` (`signal_hue`, one lookup
+        // for both signal modes, the same expression over two signals) as
+        // the vertex stage reckoned it, moved by the colour merge.
+        hue = in.hue;
         // fluoddity-scr: the hue tilt. Colours drift gently across the desk
         // from top left to bottom right, so bands of one colour lie along
         // the rising diagonal (bottom left to top right). From where the

@@ -9,9 +9,23 @@ use crate::config::SimulationConfig;
 pub const CAMERA_VIEW_UNIFORM_SIZE: usize = 48;
 /// Swatch entries in `CamBrushUniforms`.
 pub const SWATCH_COUNT: usize = 40;
-/// Bytes in `CamBrushUniforms` (`camBrush.wgsl`, the particle view): the
-/// header, the swatches and our palette.
-pub const CAM_BRUSH_UNIFORM_SIZE: usize = 64 + SWATCH_COUNT * 16 + crate::palette::MAX_STOPS * 16;
+/// Bytes in `CamBrushUniforms` (`camBrushUniforms.wgsl`, the particle
+/// view): the header, the swatches, our palette and our colour merge.
+pub const CAM_BRUSH_UNIFORM_SIZE: usize =
+    64 + SWATCH_COUNT * 16 + crate::palette::MAX_STOPS * 16 + 16;
+/// Where the colour merge's `vec4f` starts in `CamBrushUniforms`, in
+/// floats.
+const MERGE_AT: usize = 16 + SWATCH_COUNT * 4 + crate::palette::MAX_STOPS * 4;
+
+/// Ours: the colour merge in packed brush uniforms (`colourField.wgsl`):
+/// `strength` 0 off; up to 1, how far a particle's colour offset moves to
+/// the circular mean of its neighbourhood's, so a creature two species
+/// merged into takes one colour rather than their sum's grey.
+pub fn set_colour_merge(bytes: &mut [u8], strength: f32) {
+    let mut f = Floats(bytes);
+    f.f(MERGE_AT, if strength > 0.0 { 1.0 } else { 0.0 });
+    f.f(MERGE_AT + 1, strength.clamp(0.0, 1.0));
+}
 /// Bytes in `AccumulateUniforms`.
 pub const ACCUMULATE_UNIFORM_SIZE: usize = 16;
 /// Bytes in the bloom passes' uniforms.
@@ -486,6 +500,12 @@ mod tests {
             [s.color[0], s.color[1], s.color[2], s.at]
         );
         assert_eq!(p[..56], b[..56]);
+        assert_eq!(floats(&b)[MERGE_AT..MERGE_AT + 2], [0.0, 0.0], "merge off");
+        let mut merged = b.clone();
+        set_colour_merge(&mut merged, 0.8);
+        assert_eq!(floats(&merged)[MERGE_AT..MERGE_AT + 2], [1.0, 0.8]);
+        assert_eq!(merged[..MERGE_AT * 4], b[..MERGE_AT * 4]);
+        assert_eq!(MERGE_AT * 4 + 16, CAM_BRUSH_UNIFORM_SIZE);
         let f = floats(&b);
         assert_eq!(f[..8], head);
         assert_eq!([f[8], f[9]], [1.5, 0.045]);

@@ -448,6 +448,7 @@ fn dump(cli: &Cli, plan: Plan, with: &[&Preset], out: Out<'_>) -> Result<()> {
         // `--lineages` strong mutants.
         cell_types: cell_types(cli),
         hue_tilt: cli.hue_tilt,
+        merge_colours: cli.merge_colours,
         evolve: cli.evolve.then_some(fluoddity_gpu::show::Evolve {
             lineages: cli.lineages,
             generation_seconds: cli.generation,
@@ -614,6 +615,7 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
     let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
     display.mode = view_mode(cli);
     display.palette = tool_palette(cli).map(|(kind, seed)| Palette::draw(kind, seed));
+    display.merge_colours = cli.merge_colours;
     let target = Offscreen::new(&gpu, size);
     let view = desk.view(0, size);
     // At most `IN_FLIGHT` frames queued, as a swap chain allows: with no
@@ -943,6 +945,7 @@ fn main() -> Result<()> {
                     chapters,
                     cell_types: cell_types(&cli),
                     hue_tilt: cli.hue_tilt,
+                    merge_colours: cli.merge_colours,
                     evolve: evolving.then_some(fluoddity_gpu::show::Evolve {
                         lineages: None,
                         generation_seconds: fluoddity_gpu::show::GENERATION_SECONDS,

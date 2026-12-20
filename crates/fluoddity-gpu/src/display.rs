@@ -184,6 +184,12 @@ fn draw(
     pass.draw(0..4, 0..instances);
 }
 
+/// Ours: the colour field's grid for a canvas: one cell per
+/// `FIELD_CELL` (8) texels, as `camBrushUniforms.wgsl` reckons it.
+fn field_dims(canvas: [u32; 2]) -> [u32; 2] {
+    canvas.map(|c| c.div_ceil(8).max(1))
+}
+
 /// Opaque black, which every fresh render starts from.
 const BLACK: wgpu::LoadOp<wgpu::Color> = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
 
@@ -199,6 +205,9 @@ pub struct Display {
     pub palette: Option<fluoddity_core::palette::Palette>,
     /// Ours: the hue tilt (turns either way across the desk; 0 off).
     pub hue_tilt: f32,
+    /// Ours: the colour merge's strength (0 off, up to 1): particles take
+    /// the circular mean of the colours around them (`colourField.wgsl`).
+    pub merge_colours: f32,
     size: [u32; 2],
     /// Ours: pixels rendered past each edge (the glow's reach).
     margin: u32,
@@ -213,6 +222,10 @@ pub struct Display {
     particle_pipeline: wgpu::RenderPipeline,
     particle_layout: wgpu::BindGroupLayout,
     brush_uniforms: wgpu::Buffer,
+    /// Ours: the colour field's pass, and the field (sized for a canvas).
+    field_pipeline: wgpu::ComputePipeline,
+    field_layout: wgpu::BindGroupLayout,
+    field: Option<([u32; 2], wgpu::Buffer)>,
     trail_pipeline: wgpu::RenderPipeline,
     trail_texture_layout: wgpu::BindGroupLayout,
     trail_uniform_group: wgpu::BindGroup,
@@ -222,8 +235,10 @@ pub struct Display {
     accum_uniforms: wgpu::Buffer,
 
     /// The sprites' group, for the entity buffer it was built on: rebuilt
-    /// only when a new simulation comes (a display outlives several).
+    /// only when a new simulation comes (a display outlives several); and
+    /// the colour field's pass's, likewise.
     particle_group: Option<(wgpu::Buffer, wgpu::BindGroup)>,
+    field_group: Option<(wgpu::Buffer, wgpu::BindGroup)>,
     /// The trail view's groups, one per canvas it has shown (the
     /// simulation's two; emptied when a new simulation's canvas comes, so
     /// never more than two).
@@ -391,6 +406,17 @@ impl Display {
                     },
                     count: None,
                 },
+                // Ours: the colour field.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let module = shader(device, "camBrush", shaders::CAM_BRUSH);
@@ -408,6 +434,42 @@ impl Display {
             "cam brush uniforms",
             d::CAM_BRUSH_UNIFORM_SIZE as u64,
         );
+
+        // Ours: the colour field (the colour merge).
+        let compute = wgpu::ShaderStages::COMPUTE;
+        let storage_entry = |binding, read_only| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: compute,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let field_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("colour field"),
+            entries: &[
+                uniform_entry(0, compute, None),
+                storage_entry(1, true),
+                storage_entry(2, false),
+            ],
+        });
+        let module = shader(device, "colourField", shaders::COLOUR_FIELD);
+        let field_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("colour field"),
+            layout: Some(
+                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("colour field"),
+                    bind_group_layouts: &[Some(&field_layout)],
+                    immediate_size: 0,
+                }),
+            ),
+            module: &module,
+            entry_point: Some("cs_main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
 
         // The trail field.
         let trail_uniform_layout =
@@ -656,6 +718,7 @@ impl Display {
             mode: Mode::Particles,
             palette: None,
             hue_tilt: 0.0,
+            merge_colours: 0.0,
             size,
             margin,
             hdr,
@@ -678,6 +741,9 @@ impl Display {
             particle_pipeline,
             particle_layout,
             brush_uniforms,
+            field_pipeline,
+            field_layout,
+            field: None,
             trail_pipeline,
             trail_texture_layout,
             trail_uniform_group,
@@ -686,6 +752,7 @@ impl Display {
             accum_group,
             accum_uniforms,
             particle_group: None,
+            field_group: None,
             trail_groups: Vec::new(),
             bloom_down_pipeline,
             bloom_up_pipeline,
@@ -745,11 +812,10 @@ impl Display {
         let view = &view.with_margin(self.margin);
         self.queue
             .write_buffer(&self.view_uniforms, 0, &d::pack_camera_view(view));
-        self.queue.write_buffer(
-            &self.brush_uniforms,
-            0,
-            &d::pack_cam_brush(view, config, slots, self.palette.as_ref(), self.hue_tilt),
-        );
+        let mut brush =
+            d::pack_cam_brush(view, config, slots, self.palette.as_ref(), self.hue_tilt);
+        d::set_colour_merge(&mut brush, self.merge_colours);
+        self.queue.write_buffer(&self.brush_uniforms, 0, &brush);
         self.queue
             .write_buffer(&self.accum_uniforms, 0, &d::pack_accumulate(samples));
     }
@@ -783,6 +849,60 @@ impl Display {
         match self.mode {
             Mode::Particles => {
                 let entities = simulation.entities();
+                // Ours: the colour field, sized for the canvas (a few
+                // bytes when no merge is drawn: the binding needs one).
+                let dims = if self.merge_colours > 0.0 {
+                    field_dims(simulation.canvas_size())
+                } else {
+                    [1, 1]
+                };
+                if self.field.as_ref().is_none_or(|(d, _)| *d != dims) {
+                    let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("colour field"),
+                        size: u64::from(dims[0] * dims[1]) * 12,
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    self.field = Some((dims, buffer));
+                    self.particle_group = None;
+                    self.field_group = None;
+                }
+                let Some((_, field)) = &self.field else {
+                    return;
+                };
+                if self.merge_colours > 0.0 {
+                    if self.field_group.as_ref().is_none_or(|(b, _)| b != entities) {
+                        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("colour field"),
+                            layout: &self.field_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: self.brush_uniforms.as_entire_binding(),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: entities.as_entire_binding(),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 2,
+                                    resource: field.as_entire_binding(),
+                                },
+                            ],
+                        });
+                        self.field_group = Some((entities.clone(), group));
+                    }
+                    if let Some((_, group)) = &self.field_group {
+                        encoder.clear_buffer(field, 0, None);
+                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            label: Some("colour field"),
+                            timestamp_writes: crate::timing::compute("colour field"),
+                        });
+                        pass.set_pipeline(&self.field_pipeline);
+                        pass.set_bind_group(0, group, &[]);
+                        pass.dispatch_workgroups(simulation.entity_count().div_ceil(64), 1, 1);
+                    }
+                }
                 if self
                     .particle_group
                     .as_ref()
@@ -799,6 +919,10 @@ impl Display {
                             wgpu::BindGroupEntry {
                                 binding: 1,
                                 resource: entities.as_entire_binding(),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: field.as_entire_binding(),
                             },
                         ],
                     });

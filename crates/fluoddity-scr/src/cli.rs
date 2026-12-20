@@ -222,6 +222,12 @@ pub struct Cli {
     #[arg(long, default_value_t = fluoddity_gpu::show::HUE_TILT, value_name = "TURNS")]
     pub hue_tilt: f32,
 
+    /// The colour merge: a body whose particles' hues spread round the
+    /// wheel moves toward their mean, so it shows a colour rather than the
+    /// grey their light adds up to; the strength, 0 (off) to 1.
+    #[arg(long, default_value_t = fluoddity_gpu::show::MERGE_COLOURS, value_name = "0-1")]
+    pub merge_colours: f32,
+
     /// No captions (the name at the start, each world's as it begins).
     #[arg(long)]
     pub no_subtitles: bool,
