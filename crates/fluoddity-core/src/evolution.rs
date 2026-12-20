@@ -179,6 +179,25 @@ pub fn child(parent: &SimulationConfig, policy: &Policy, rng: &mut Rng) -> Simul
     c
 }
 
+/// How far round the colour wheel a newborn species' hue turns from its
+/// parent's, in turns (drawn between the two): far enough to read as a new
+/// colour, so a birth shows, rather than the parent's twin.
+pub const NEWBORN_HUE_TURN: (f64, f64) = (0.25, 0.75);
+
+/// A newborn's hue turn, in turns ([`NEWBORN_HUE_TURN`]): one draw per
+/// birth, for every tissue of the child, so its inner colours keep their
+/// relations.
+pub fn newborn_hue_turn(rng: &mut Rng) -> f64 {
+    let (lo, hi) = NEWBORN_HUE_TURN;
+    lo + (hi - lo) * rng.unit()
+}
+
+/// `config`'s colour turned `turn` turns round the wheel (its hue offset;
+/// the display's `hue = A * signal + B` is periodic).
+pub fn recolour(config: &mut SimulationConfig, turn: f64) {
+    config.color_offset = (config.color_offset + turn).rem_euclid(1.0);
+}
+
 /// How far a primordial lineage's rule is mutated from its parent's.
 pub const PRIMORDIAL_AMOUNT: f64 = 0.25;
 
@@ -265,6 +284,22 @@ pub fn birth_words(name: &str, depth: u32, nth: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_newborn_turns_to_a_new_colour() {
+        let mut rng = Rng::new(7);
+        for _ in 0..100 {
+            let turn = newborn_hue_turn(&mut rng);
+            assert!((NEWBORN_HUE_TURN.0..=NEWBORN_HUE_TURN.1).contains(&turn));
+            let mut c = crate::preset::shipped()[0].saved.configs[0].clone();
+            c.color_offset = 0.9;
+            recolour(&mut c, turn);
+            assert!((0.0..1.0).contains(&c.color_offset));
+            // At least a quarter turn away round the wheel, either way.
+            let d = (c.color_offset - 0.9).rem_euclid(1.0);
+            assert!(d.min(1.0 - d) >= 0.25 - 1e-9, "{d}");
+        }
+    }
 
     fn grid() -> Grid {
         // As a 640x360 world is scored: four texels to a cell.

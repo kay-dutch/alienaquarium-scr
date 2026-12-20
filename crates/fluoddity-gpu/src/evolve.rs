@@ -398,13 +398,16 @@ impl Evolver {
             );
             return Ok(None);
         };
-        // Every tissue of the parent, bred into the dead lineage's slots.
+        // Every tissue of the parent, bred into the dead lineage's slots,
+        // all turned to one new colour.
+        let turn = evolution::newborn_hue_turn(&mut self.rng);
         for t in 0..self.types {
-            let child = evolution::child(
+            let mut child = evolution::child(
                 &self.configs[replacement.parent * self.types + t],
                 &self.policy,
                 &mut self.rng,
             );
+            evolution::recolour(&mut child, turn);
             simulation.set_slot(replacement.dead * self.types + t, &child);
             self.configs[replacement.dead * self.types + t] = child;
         }
