@@ -28,7 +28,7 @@ pub const INTERVAL_CHOICES: [u32; 5] = [1, 2, 3, 5, 10];
 pub enum PaletteChoice {
     /// An animal's colouring, a fresh one per world.
     Animal,
-    /// Ten random shades in a random order, a fresh set per world.
+    /// Ten related shades of one random hue, a fresh set per world.
     Random,
     /// Upstream's colour wheel.
     Rainbow,

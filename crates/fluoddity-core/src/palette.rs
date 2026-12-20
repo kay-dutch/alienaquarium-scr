@@ -29,8 +29,10 @@ pub const MAX_STOPS: usize = 16;
 pub const STOPS: usize = 10;
 const _: () = assert!(STOPS <= MAX_STOPS);
 
-/// Smallest hue difference between neighbouring stops (in turns).
-pub const MIN_HUE_STEP: f64 = 0.12;
+/// How far a random palette's shades stray from its base hue, either way
+/// (turns); its accents, from theirs.
+pub const SHADE_SPREAD: f64 = 0.09;
+const ACCENT_SPREAD: f64 = 0.04;
 
 /// Half the width of the blend between two stops, as a share of the
 /// narrower one: the middle 60 % of the narrowest stop is pure.
@@ -39,7 +41,8 @@ const EDGE_SHARE: f32 = 0.2;
 /// The kinds of palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Ten random shades in a random order, evenly spread.
+    /// Ten related shades of one random hue (sometimes with an accent),
+    /// evenly spread.
     Random,
     /// An animal's colouring, from [`FAMILIES`], varied per world.
     Animal,
@@ -275,6 +278,7 @@ fn rgb(hex: u32) -> [f32; 3] {
 }
 
 /// The hue distance between two hues, in turns (0 to 0.5).
+#[cfg(test)]
 fn hue_distance(a: f64, b: f64) -> f64 {
     let d = (a - b).rem_euclid(1.0);
     d.min(1.0 - d)
@@ -321,33 +325,36 @@ impl Palette {
         }
     }
 
-    /// A random palette of [`STOPS`] shades from `seed`: hues anywhere,
-    /// each at least [`MIN_HUE_STEP`] from the one before (and the last
-    /// from the first); four in five at saturation 0.6-1, the rest pale
-    /// (0.35) or deep (brightness 0.55).
+    /// A random palette of [`STOPS`] shades from `seed`: related shades
+    /// within [`SHADE_SPREAD`] of one base hue, so a world has a colour of
+    /// its own (ten hues anywhere made every body a rainbow: the owner,
+    /// "Random calmer is my choice"); a third of them as they are, a third
+    /// with a complementary accent (every fourth stop), a third with a
+    /// split one (every fifth, a third of a turn either way). Most at
+    /// saturation 0.55-1, some pale (0.35) or deep (brightness 0.5).
     pub fn random(seed: u64) -> Palette {
         let mut rng = Rng::new(seed ^ 0x9a1e_77e5);
-        let mut hues: Vec<f64> = Vec::with_capacity(STOPS);
-        while hues.len() < STOPS {
-            let h = rng.unit();
-            let after = hues
-                .last()
-                .is_none_or(|&p| hue_distance(h, p) >= MIN_HUE_STEP);
-            let closes = hues.len() + 1 < STOPS || hue_distance(h, hues[0]) >= MIN_HUE_STEP;
-            if after && closes {
-                hues.push(h);
-            }
-        }
-        let colors: Vec<([f32; 3], f32)> = hues
-            .into_iter()
-            .map(|h| {
+        let base = rng.unit();
+        let scheme = rng.below(3);
+        let colors: Vec<([f32; 3], f32)> = (0..STOPS)
+            .map(|i| {
+                let centre = match scheme {
+                    1 if i % 4 == 3 => Some(base + 0.5),
+                    2 if i % 5 == 4 => Some(base + if i % 2 == 0 { 1.0 / 3.0 } else { -1.0 / 3.0 }),
+                    _ => None,
+                };
+                let (centre, spread) = match centre {
+                    Some(c) => (c, ACCENT_SPREAD),
+                    None => (base, SHADE_SPREAD),
+                };
+                let h = (centre + spread * (2.0 * rng.unit() - 1.0)).rem_euclid(1.0);
                 let kind = rng.unit();
-                let (s, v) = if kind < 0.8 {
-                    (0.6 + 0.4 * rng.unit(), 0.8 + 0.2 * rng.unit())
-                } else if kind < 0.9 {
+                let (s, v) = if kind < 0.7 {
+                    (0.55 + 0.45 * rng.unit(), 0.75 + 0.25 * rng.unit())
+                } else if kind < 0.85 {
                     (0.35, 0.9 + 0.1 * rng.unit())
                 } else {
-                    (0.7 + 0.3 * rng.unit(), 0.55)
+                    (0.7 + 0.3 * rng.unit(), 0.5)
                 };
                 (hsv(h, s, v), 1.0)
             })
@@ -429,13 +436,20 @@ mod tests {
                 assert!(to_hsv(c).1 >= 0.35 - 1e-4, "{seed}: {c:?}");
                 // Evenly spread.
                 assert!((s.at - i as f32 / STOPS as f32).abs() < 1e-5);
-                // Apart from the next one, round the circle.
-                let next = p.stops[(i + 1) % STOPS].color;
-                assert!(
-                    hue_distance(to_hsv(c).0, to_hsv(next).0) >= MIN_HUE_STEP - 1e-3,
-                    "{seed}: {c:?} {next:?}"
-                );
             }
+            // Related shades: at least seven stops within the spread of
+            // one of them (the base's family; accents are the rest).
+            let hues: Vec<f64> = p.stops.iter().map(|s| to_hsv(s.color).0).collect();
+            let family = hues
+                .iter()
+                .map(|&h| {
+                    hues.iter()
+                        .filter(|&&o| hue_distance(h, o) <= 2.0 * SHADE_SPREAD + 1e-3)
+                        .count()
+                })
+                .max()
+                .unwrap_or(0);
+            assert!(family >= 7, "{seed}: {hues:?}");
         }
     }
 
