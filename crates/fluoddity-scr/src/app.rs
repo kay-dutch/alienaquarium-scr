@@ -29,7 +29,8 @@ use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
 
 use crate::cli::Mode;
-use crate::{clock_seed, power, present, priority};
+use crate::{clock_seed, power, present};
+use fluoddity_gpu::priority;
 
 /// What to run and how.
 #[derive(Debug, Clone)]

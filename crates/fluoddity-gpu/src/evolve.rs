@@ -4,12 +4,15 @@
 //! its particles beside the parent's body.
 //!
 //! Nothing here stalls a frame unless asked to: the samples are copied to
-//! a mappable buffer and read when the GPU has them (headless runs wait,
-//! for reproducible results), and the slots' baked rules are read once,
-//! when the evolver starts, then kept on the host as children are written.
+//! a mappable buffer and read when the GPU has them, scored on a thread of
+//! their own (about 30 ms for 200k particles: two frames dropped every
+//! generation when it ran on the frame's thread), and the verdicts acted
+//! on when they come back (headless runs wait at each step, for
+//! reproducible results); the slots' baked rules are read once, when the
+//! evolver starts, then kept on the host as children are written.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, mpsc};
 
 use anyhow::Result;
 use fluoddity_core::config::{Boundary, SimulationConfig};
@@ -101,7 +104,6 @@ impl Sample {
             PENDING => Ok(None),
             FAILED => Err(anyhow::anyhow!("mapping an evolution sample failed")),
             _ => {
-                let t0 = std::time::Instant::now();
                 let positions = {
                     let data = self
                         .staging
@@ -119,7 +121,6 @@ impl Sample {
                         .collect()
                 };
                 self.staging.unmap();
-                tracing::info!(ms = t0.elapsed().as_secs_f64() * 1e3, "TIMING read sample");
                 Ok(Some(positions))
             }
         }
@@ -156,6 +157,8 @@ pub struct Evolver {
     first: Option<Sample>,
     second: Option<Sample>,
     first_read: Option<Vec<[f32; 2]>>,
+    /// The verdicts of the samples, coming from the scoring thread.
+    scoring: Option<mpsc::Receiver<Vec<Verdict>>>,
     /// The slots as the GPU holds them (baked rules), kept as children
     /// are written.
     configs: Vec<SimulationConfig>,
@@ -215,6 +218,7 @@ impl Evolver {
             first: None,
             second: None,
             first_read: None,
+            scoring: None,
             configs,
             founders: (0..slots).collect(),
             born: vec![None; slots],
@@ -261,6 +265,10 @@ impl Evolver {
     ) -> Result<Option<Birth>> {
         self.frame += 1;
         self.bud(gpu, simulation);
+        let birth = match self.scored(false) {
+            Some(verdicts) => self.judge(gpu, simulation, verdicts)?,
+            None => None,
+        };
         if self.frame + self.track == self.period {
             self.first = Some(Sample::request(gpu, simulation));
         } else if self.frame == self.period {
@@ -275,20 +283,74 @@ impl Evolver {
             self.first = None;
         }
         if self.first_read.is_none() {
-            return Ok(None);
+            return Ok(birth);
         }
         let Some(sample) = &self.second else {
-            return Ok(None);
+            return Ok(birth);
         };
         let Some(second) = sample.poll(gpu, wait)? else {
-            return Ok(None);
+            return Ok(birth);
         };
         self.second = None;
         let first = self.first_read.take().unwrap_or_default();
-        let t0 = std::time::Instant::now();
-        let r = self.judge(gpu, simulation, &first, &second);
-        tracing::info!(ms = t0.elapsed().as_secs_f64() * 1e3, "TIMING judge");
-        r
+        self.score(simulation, first, second);
+        if wait && let Some(verdicts) = self.scored(true) {
+            return self.judge(gpu, simulation, verdicts);
+        }
+        Ok(birth)
+    }
+
+    /// Score both samples, lineage by lineage, on a thread of their own
+    /// (lowered as the frame's thread is); [`Evolver::scored`] takes the
+    /// verdicts.
+    fn score(&mut self, simulation: &Simulation, first: Vec<[f32; 2]>, second: Vec<[f32; 2]>) {
+        let n = (self.configs.len() / self.types).min(simulation.lineages());
+        if first.len() != second.len() || n < 2 {
+            return;
+        }
+        let ranges: Vec<std::ops::Range<usize>> = (0..n)
+            .map(|i| {
+                let r = simulation.slot_range(i);
+                let e = (r.end as usize).min(first.len());
+                (r.start as usize).min(e)..e
+            })
+            .collect();
+        let grid = self.grid;
+        let work = move || -> Vec<Verdict> {
+            ranges
+                .into_iter()
+                .map(|r| {
+                    evolution::score(&first[r.clone()], &second[r], TRACK_SECONDS as f32, &grid)
+                })
+                .collect()
+        };
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("evolution scoring".to_owned())
+            .spawn(move || {
+                crate::priority::lower_thread_priority();
+                let _ = tx.send(work());
+            });
+        match spawned {
+            Ok(_) => self.scoring = Some(rx),
+            Err(e) => tracing::warn!(error = %e, "no scoring thread: this generation is skipped"),
+        }
+    }
+
+    /// The verdicts once scored (`wait`: block until then).
+    fn scored(&mut self, wait: bool) -> Option<Vec<Verdict>> {
+        let rx = self.scoring.as_ref()?;
+        let verdicts = if wait {
+            rx.recv().ok()
+        } else {
+            match rx.try_recv() {
+                Ok(v) => Some(v),
+                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Disconnected) => None,
+            }
+        };
+        self.scoring = None;
+        verdicts
     }
 
     /// The next slice of a birth under way.
@@ -304,31 +366,16 @@ impl Evolver {
         }
     }
 
-    /// Score both samples, select, and breed and respawn a child if one is
-    /// due.
+    /// Given the generation's verdicts, select, and breed and respawn a
+    /// child if one is due.
     fn judge(
         &mut self,
         gpu: &Gpu,
         simulation: &mut Simulation,
-        first: &[[f32; 2]],
-        second: &[[f32; 2]],
+        verdicts: Vec<Verdict>,
     ) -> Result<Option<Birth>> {
-        let n = (self.configs.len() / self.types).min(simulation.lineages());
-        if first.len() != second.len() || n < 2 {
-            return Ok(None);
-        }
-        self.verdicts = (0..n)
-            .map(|i| {
-                let r = simulation.slot_range(i);
-                let (s, e) = (r.start as usize, (r.end as usize).min(first.len()));
-                evolution::score(
-                    &first[s..e],
-                    &second[s..e],
-                    TRACK_SECONDS as f32,
-                    &self.grid,
-                )
-            })
-            .collect();
+        let n = verdicts.len();
+        self.verdicts = verdicts;
         self.rounds += 1;
         let protected: Vec<bool> = self
             .born

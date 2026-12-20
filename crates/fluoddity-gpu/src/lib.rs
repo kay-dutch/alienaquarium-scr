@@ -7,6 +7,7 @@ pub mod frame;
 pub mod framing;
 pub mod gpu;
 pub mod offscreen;
+pub mod priority;
 pub mod probe;
 pub mod shaders;
 pub mod show;

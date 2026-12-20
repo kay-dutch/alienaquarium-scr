@@ -1,5 +1,6 @@
 // Portions copyright (c) 2026 kay-dutch, from NoSignal, MIT.
-//! Make the simulation yield to everything else on the machine.
+//! Make the simulation yield to everything else on the machine (the
+//! frame's thread, and evolution's scoring thread).
 
 /// Drop the calling thread to a low scheduling priority.
 ///

@@ -8,7 +8,6 @@ mod cli;
 mod configure;
 mod power;
 mod present;
-mod priority;
 mod survey;
 
 use std::path::Path;
