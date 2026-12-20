@@ -89,10 +89,11 @@ pub struct ShowOptions {
 pub const HUE_TILT: f32 = 0.1;
 
 /// The colour merge's strength: a body whose particles' hues spread round
-/// the wheel (after merges, metamorphoses) moves halfway to their mean,
-/// so it shows a colour rather than grey (the owner: full strength "really
-/// bright and rainbowy", half "pretty good").
-pub const MERGE_COLOURS: f32 = 0.5;
+/// the wheel (after merges, metamorphoses) moves this share of the way to
+/// their mean, so it shows a colour rather than grey (the owner: full
+/// strength "really bright and rainbowy", half "pretty good", then "tone
+/// down merging colors even more").
+pub const MERGE_COLOURS: f32 = 0.3;
 
 /// How worlds evolve (`fluoddity_core::evolution`).
 #[derive(Debug, Clone, Copy, PartialEq)]
