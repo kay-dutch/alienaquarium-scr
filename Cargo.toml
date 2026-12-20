@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/fluoddity-core", "crates/fluoddity-gpu", "crates/fluoddity-scr", "crates/fluoddity-saver"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/kay-dutch/alienaquarium-scr"
