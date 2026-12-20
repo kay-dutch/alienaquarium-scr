@@ -85,9 +85,11 @@ const COLLECTIONS: [(&str, &str); 6] = [
 const SEPARATOR: &str = "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}";
 
 /// The Colours list's titles, in its order.
-const PALETTES: [(&str, PaletteChoice); 3] = [
+const PALETTES: [(&str, PaletteChoice); 5] = [
     ("Animal palettes", PaletteChoice::Animal),
     ("Random palettes", PaletteChoice::Random),
+    ("Less random palettes", PaletteChoice::LessRandom),
+    ("Time of day", PaletteChoice::TimeOfDay),
     ("Rainbow", PaletteChoice::Rainbow),
 ];
 

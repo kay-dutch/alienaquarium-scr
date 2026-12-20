@@ -1,6 +1,7 @@
 //! Fluoddity on wgpu: Fluoddity-Web's WGSL (aphid91/Fluoddity-Web,
 //! MIT, Copyright (c) 2026 Jesse Gelders) driven from Rust.
 
+pub mod clock;
 pub mod display;
 pub mod evolve;
 pub mod frame;

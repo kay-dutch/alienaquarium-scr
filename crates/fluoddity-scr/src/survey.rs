@@ -127,7 +127,7 @@ pub fn run(presets: &[&Preset], options: &Options<'_>, dir: &Path) -> Result<()>
         );
         display.palette = options
             .palette
-            .map(|(kind, seed)| Palette::draw(kind, seed.wrapping_add(n as u64)));
+            .map(|(kind, seed)| Palette::draw(kind, seed.wrapping_add(n as u64), 12.0));
         if let Some(palette) = &display.palette {
             tracing::info!(preset = preset.name, palette = palette.name, "palette");
         }

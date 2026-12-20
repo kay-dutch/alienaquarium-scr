@@ -79,6 +79,9 @@ pub struct ShowOptions {
     /// The hue tilt: colours drift this many turns either way across the
     /// desk, so their bands lie along the rising diagonal; 0 off.
     pub hue_tilt: f32,
+    /// The hour (local, 0-24) time-of-day palettes follow; none: the
+    /// clock's.
+    pub hour: Option<f64>,
     /// The colour merge's strength (0 off, up to 1): a creature two
     /// species merged into takes one colour (`Display::merge_colours`).
     pub merge_colours: f32,
@@ -199,9 +202,15 @@ impl ShowOptions {
             chapters: playlist.chapters,
             cell_types: fluoddity_core::celltypes::CellTypes::default(),
             hue_tilt: HUE_TILT,
+            hour: None,
             merge_colours: MERGE_COLOURS,
         }
     }
+}
+
+/// The hour time-of-day palettes follow: `fixed`, or the local clock's.
+fn hour_now(fixed: Option<f64>) -> f64 {
+    fixed.unwrap_or_else(crate::clock::local_hour)
 }
 
 /// A world's caption: its name, and in brackets its technical name, or
@@ -301,7 +310,7 @@ impl Show {
         }
         let palette = options
             .palette
-            .map(|(kind, seed)| Palette::draw(kind, seed));
+            .map(|(kind, seed)| Palette::draw(kind, seed, hour_now(options.hour)));
         Show {
             last_look: options.look,
             options,
@@ -368,6 +377,15 @@ impl Show {
     /// are centred there).
     pub fn build(&mut self, gpu: &Gpu, desk: Desk, reference: usize) {
         let preset = self.current().clone();
+        let paced =
+            fluoddity_core::showcase::steps_for(&preset, self.options.steps, self.options.fps);
+        if paced < self.options.steps {
+            tracing::info!(
+                steps = paced,
+                of = self.options.steps,
+                "paced: it flashes at full speed"
+            );
+        }
         let mut simulation = Simulation::new(
             &gpu.device,
             &gpu.queue,
@@ -617,7 +635,8 @@ impl Show {
         let Some((kind, seed)) = self.options.palette else {
             return;
         };
-        let palette = Palette::draw(kind, seed.wrapping_add(self.palettes));
+        let hour = hour_now(self.options.hour);
+        let palette = Palette::draw(kind, seed.wrapping_add(self.palettes), hour);
         self.palettes += 1;
         tracing::info!(name = palette.name, stops = palette.stops.len(), "palette");
         self.palette = Some(palette);
@@ -748,7 +767,12 @@ impl Show {
             .iter()
             .map(|o| self.view(o.index, o.display.size()))
             .collect();
-        let steps = self.options.steps;
+        // Flashing worlds run no faster than their pace (`showcase::PACED`).
+        let steps = fluoddity_core::showcase::steps_for(
+            self.current(),
+            self.options.steps,
+            self.options.fps,
+        );
         let Some(simulation) = &mut self.simulation else {
             return None;
         };

@@ -449,6 +449,7 @@ fn dump(cli: &Cli, plan: Plan, with: &[&Preset], out: Out<'_>) -> Result<()> {
         cell_types: cell_types(cli),
         hue_tilt: cli.hue_tilt,
         merge_colours: cli.merge_colours,
+        hour: cli.hour,
         evolve: cli.evolve.then_some(fluoddity_gpu::show::Evolve {
             lineages: cli.lineages,
             generation_seconds: cli.generation,
@@ -614,7 +615,8 @@ fn bench(cli: &Cli, preset: &Preset, frames: u32) -> Result<()> {
     simulation.set_layout(cli.layout.into());
     let mut display = Display::new(&gpu.device, &gpu.queue, size, DUMP_FORMAT);
     display.mode = view_mode(cli);
-    display.palette = tool_palette(cli).map(|(kind, seed)| Palette::draw(kind, seed));
+    display.palette =
+        tool_palette(cli).map(|(kind, seed)| Palette::draw(kind, seed, cli.hour.unwrap_or(12.0)));
     display.merge_colours = cli.merge_colours;
     let target = Offscreen::new(&gpu, size);
     let view = desk.view(0, size);
@@ -946,6 +948,7 @@ fn main() -> Result<()> {
                     cell_types: cell_types(&cli),
                     hue_tilt: cli.hue_tilt,
                     merge_colours: cli.merge_colours,
+                    hour: cli.hour,
                     evolve: evolving.then_some(fluoddity_gpu::show::Evolve {
                         lineages: None,
                         generation_seconds: fluoddity_gpu::show::GENERATION_SECONDS,

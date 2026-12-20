@@ -28,8 +28,17 @@ pub const INTERVAL_CHOICES: [u32; 5] = [1, 2, 3, 5, 10];
 pub enum PaletteChoice {
     /// An animal's colouring, a fresh one per world.
     Animal,
-    /// Ten related shades of one random hue, a fresh set per world.
+    /// Ten shades of hues anywhere, a fresh set per world.
     Random,
+    /// "Less random": ten related shades of one random hue, sometimes with
+    /// an accent, a fresh set per world.
+    #[serde(rename = "less-random")]
+    LessRandom,
+    /// Less random shades that follow the local time of day: fresh in the
+    /// morning, anything by day, warm in the evening, deep and calm at
+    /// night.
+    #[serde(rename = "time-of-day")]
+    TimeOfDay,
     /// Upstream's colour wheel.
     Rainbow,
 }
@@ -412,7 +421,7 @@ impl Default for Settings {
             version: VERSION,
             play: "evolution".to_owned(),
             interval: 3,
-            palette: PaletteChoice::Random,
+            palette: PaletteChoice::LessRandom,
             framing: FramingChoice::Rising,
             look: LookChoice::Glow,
             speed: SpeedChoice::Normal,
@@ -543,6 +552,8 @@ impl Settings {
         match self.palette {
             PaletteChoice::Animal => Some(crate::palette::Kind::Animal),
             PaletteChoice::Random => Some(crate::palette::Kind::Random),
+            PaletteChoice::LessRandom => Some(crate::palette::Kind::Shades),
+            PaletteChoice::TimeOfDay => Some(crate::palette::Kind::TimeOfDay),
             PaletteChoice::Rainbow => None,
         }
     }
@@ -648,8 +659,9 @@ mod tests {
         assert_eq!(d.play, "evolution");
         assert_eq!(d.interval, 3);
         // The owner: animal palettes by default (2026-12-18), then random
-        // (2026-12-19).
-        assert_eq!(d.palette, PaletteChoice::Random);
+        // (2026-12-19), then less random: the calmer shades they chose over
+        // the rainbow random (2026-12-20).
+        assert_eq!(d.palette, PaletteChoice::LessRandom);
         assert_eq!(d.framing, FramingChoice::Rising);
         // Glow (the owner, 2026-12-19).
         assert_eq!(d.look, LookChoice::Glow);
@@ -699,6 +711,14 @@ mod tests {
         assert_eq!(s.monitors, vec![true, false]);
         assert_eq!(s.version, VERSION);
         assert!(Settings::parse("palette = \"plaid\"").is_err());
+        let less = Settings::parse("palette = \"less-random\"").unwrap();
+        assert_eq!(less.palette, PaletteChoice::LessRandom);
+        let day = Settings::parse("palette = \"time-of-day\"").unwrap();
+        assert_eq!(day.palette, PaletteChoice::TimeOfDay);
+        assert_eq!(
+            Settings::parse("palette = \"random\"").unwrap().palette,
+            PaletteChoice::Random
+        );
         assert_eq!(
             Settings::parse("framing = \"falling\"").unwrap().framing,
             FramingChoice::Falling

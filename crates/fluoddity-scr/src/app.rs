@@ -831,7 +831,7 @@ impl ApplicationHandler<Tick> for App {
         if !self.exits_on_input() {
             tracing::info!(
                 windows = self.screens.len(),
-                "windows open; n or Space the next preset, p the previous, r restart, t trail view, b motion blur, c another palette, a animal or random palettes, w the rainbow, m the colour merge, Esc quits"
+                "windows open; n or Space the next preset, p the previous, r restart, t trail view, b motion blur, c another palette, a animal, random or less random palettes, w the rainbow, m the colour merge, Esc quits"
             );
         }
     }
@@ -943,6 +943,7 @@ impl ApplicationHandler<Tick> for App {
                     Key::Character(c) if c == "a" => {
                         let kind = match self.show.palette_kind() {
                             Some(Kind::Animal) => Kind::Random,
+                            Some(Kind::Random) => Kind::Shades,
                             _ => Kind::Animal,
                         };
                         self.show.use_palettes(kind, clock_seed());

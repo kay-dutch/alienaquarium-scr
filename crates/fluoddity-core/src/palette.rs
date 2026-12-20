@@ -9,8 +9,9 @@
 //! short edge, so a creature's gradients survive while the rainbow does not.
 //! Drawn per world from a seed: each gets its own colours.
 //!
-//! Two kinds. [`Kind::Random`]: ten shades in a random order, evenly
-//! spread. [`Kind::Animal`]: the colouring of an animal ([`FAMILIES`]): a
+//! Three kinds. [`Kind::Random`]: ten shades in a random order, evenly
+//! spread. [`Kind::Shades`] ("less random"): ten related shades of one
+//! hue, sometimes with an accent. [`Kind::Animal`]: the colouring of an animal ([`FAMILIES`]): a
 //! wide base, narrow accents and dim stops, uneven shares, so a body shows
 //! stripes, spots and glowing tips rather than an even mix (an even mix of
 //! many hues adds up to pastel under the additive glow).
@@ -29,7 +30,11 @@ pub const MAX_STOPS: usize = 16;
 pub const STOPS: usize = 10;
 const _: () = assert!(STOPS <= MAX_STOPS);
 
-/// How far a random palette's shades stray from its base hue, either way
+/// Smallest hue difference between neighbouring stops of a random palette
+/// (in turns).
+pub const MIN_HUE_STEP: f64 = 0.12;
+
+/// How far a less random palette's shades stray from its base hue, either way
 /// (turns); its accents, from theirs.
 pub const SHADE_SPREAD: f64 = 0.09;
 const ACCENT_SPREAD: f64 = 0.04;
@@ -41,9 +46,14 @@ const EDGE_SHARE: f32 = 0.2;
 /// The kinds of palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Ten related shades of one random hue (sometimes with an accent),
-    /// evenly spread.
+    /// Ten shades of hues anywhere, in a random order, evenly spread.
     Random,
+    /// Ten related shades of one random hue (sometimes with an accent),
+    /// evenly spread ("Less random").
+    Shades,
+    /// Less random shades whose hues, saturation and brightness follow the
+    /// local hour ([`Palette::time_of_day`]).
+    TimeOfDay,
     /// An animal's colouring, from [`FAMILIES`], varied per world.
     Animal,
 }
@@ -278,7 +288,6 @@ fn rgb(hex: u32) -> [f32; 3] {
 }
 
 /// The hue distance between two hues, in turns (0 to 0.5).
-#[cfg(test)]
 fn hue_distance(a: f64, b: f64) -> f64 {
     let d = (a - b).rem_euclid(1.0);
     d.min(1.0 - d)
@@ -290,11 +299,42 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How much day it is at `hour` (local, 0-24): 0 at night (22:00 to
+/// 6:00), 1 by day (9:00 to 17:00), easing in between.
+pub fn daylight(hour: f64) -> f64 {
+    let h = hour.rem_euclid(24.0);
+    let ease = |a: f64, b: f64, x: f64| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    if h < 13.0 {
+        ease(6.0, 9.0, h)
+    } else {
+        1.0 - ease(17.0, 22.0, h)
+    }
+}
+
+/// The range of base hues (turns, low to high, may pass 1) a time-of-day
+/// palette draws from at `hour`: yellows, greens and cyans in the morning
+/// (5:00-10:00), anything by day (10:00-17:00), violets, roses and
+/// oranges in the evening (17:00-22:00), blues and violets at night.
+pub fn day_hues(hour: f64) -> (f64, f64) {
+    match hour.rem_euclid(24.0) {
+        h if (5.0..10.0).contains(&h) => (0.12, 0.52),
+        h if (10.0..17.0).contains(&h) => (0.0, 1.0),
+        h if (17.0..22.0).contains(&h) => (0.78, 1.10),
+        _ => (0.58, 0.78),
+    }
+}
+
 impl Palette {
-    /// A palette of `kind` from `seed`.
-    pub fn draw(kind: Kind, seed: u64) -> Palette {
+    /// A palette of `kind` from `seed`, at `hour` (local, 0-24: only
+    /// [`Kind::TimeOfDay`] reads it).
+    pub fn draw(kind: Kind, seed: u64, hour: f64) -> Palette {
         match kind {
             Kind::Random => Palette::random(seed),
+            Kind::Shades => Palette::shades(seed),
+            Kind::TimeOfDay => Palette::time_of_day(seed, hour),
             Kind::Animal => Palette::animal(seed),
         }
     }
@@ -325,17 +365,66 @@ impl Palette {
         }
     }
 
-    /// A random palette of [`STOPS`] shades from `seed`: related shades
+    /// A random palette of [`STOPS`] shades from `seed`: hues anywhere,
+    /// each at least [`MIN_HUE_STEP`] from the one before (and the last
+    /// from the first); four in five at saturation 0.6-1, the rest pale
+    /// (0.35) or deep (brightness 0.55).
+    pub fn random(seed: u64) -> Palette {
+        let mut rng = Rng::new(seed ^ 0x9a1e_77e5);
+        let mut hues: Vec<f64> = Vec::with_capacity(STOPS);
+        while hues.len() < STOPS {
+            let h = rng.unit();
+            let after = hues
+                .last()
+                .is_none_or(|&p| hue_distance(h, p) >= MIN_HUE_STEP);
+            let closes = hues.len() + 1 < STOPS || hue_distance(h, hues[0]) >= MIN_HUE_STEP;
+            if after && closes {
+                hues.push(h);
+            }
+        }
+        let colors: Vec<([f32; 3], f32)> = hues
+            .into_iter()
+            .map(|h| {
+                let kind = rng.unit();
+                let (s, v) = if kind < 0.8 {
+                    (0.6 + 0.4 * rng.unit(), 0.8 + 0.2 * rng.unit())
+                } else if kind < 0.9 {
+                    (0.35, 0.9 + 0.1 * rng.unit())
+                } else {
+                    (0.7 + 0.3 * rng.unit(), 0.55)
+                };
+                (hsv(h, s, v), 1.0)
+            })
+            .collect();
+        Palette::from_shares("random", &colors, 0.0)
+    }
+
+    /// A "less random" palette of [`STOPS`] shades from `seed`: related shades
     /// within [`SHADE_SPREAD`] of one base hue, so a world has a colour of
-    /// its own (ten hues anywhere made every body a rainbow: the owner,
-    /// "Random calmer is my choice"); a third of them as they are, a third
+    /// its own ([`Palette::random`]'s ten hues anywhere make every body a
+    /// rainbow; the owner kept both, this one as "Less random"); a third of them as they are, a third
     /// with a complementary accent (every fourth stop), a third with a
     /// split one (every fifth, a third of a turn either way). Most at
     /// saturation 0.55-1, some pale (0.35) or deep (brightness 0.5).
-    pub fn random(seed: u64) -> Palette {
+    pub fn shades(seed: u64) -> Palette {
         let mut rng = Rng::new(seed ^ 0x9a1e_77e5);
         let base = rng.unit();
-        let scheme = rng.below(3);
+        Palette::shades_round(&mut rng, base, true, 1.0, 1.0, "less random")
+    }
+
+    /// Ten shades within [`SHADE_SPREAD`] of `base`, with an accent in two
+    /// draws of three when `accents`; saturation and brightness scaled by
+    /// `saturation` and `brightness`.
+    fn shades_round(
+        rng: &mut Rng,
+        base: f64,
+        accents: bool,
+        saturation: f64,
+        brightness: f64,
+        name: &'static str,
+    ) -> Palette {
+        let drawn = rng.below(3);
+        let scheme = if accents { drawn } else { 0 };
         let colors: Vec<([f32; 3], f32)> = (0..STOPS)
             .map(|i| {
                 let centre = match scheme {
@@ -356,10 +445,30 @@ impl Palette {
                 } else {
                     (0.7 + 0.3 * rng.unit(), 0.5)
                 };
-                (hsv(h, s, v), 1.0)
+                (hsv(h, s * saturation, v * brightness), 1.0)
             })
             .collect();
-        Palette::from_shares("random", &colors, 0.0)
+        Palette::from_shares(name, &colors, 0.0)
+    }
+
+    /// A palette for `hour` (local, 0-24), from `seed`: less random shades
+    /// round a base hue from the hour's range ([`day_hues`]), as saturated
+    /// and bright as the hour's [`daylight`] allows (at night 60 % and
+    /// 70 % of the day's), with accents only by day. Fresh in the morning,
+    /// anything by day, warm in the evening, deep and calm at night.
+    pub fn time_of_day(seed: u64, hour: f64) -> Palette {
+        let mut rng = Rng::new(seed ^ 0x7d0d_a11e);
+        let (lo, hi) = day_hues(hour);
+        let base = (lo + (hi - lo) * rng.unit()).rem_euclid(1.0);
+        let d = daylight(hour);
+        Palette::shades_round(
+            &mut rng,
+            base,
+            d >= 0.5,
+            0.6 + 0.4 * d,
+            0.7 + 0.3 * d,
+            "time of day",
+        )
     }
 
     /// An animal's colouring from `seed`: a family from [`FAMILIES`], its
@@ -428,6 +537,61 @@ mod tests {
         assert_ne!(a, Palette::random(8));
         for seed in 0..200 {
             let p = Palette::random(seed);
+            assert_eq!(p.stops.len(), STOPS);
+            for (i, s) in p.stops.iter().enumerate() {
+                let c = s.color;
+                assert!(c.iter().all(|x| (0.0..=1.0).contains(x)), "{seed}: {c:?}");
+                // Coloured: never grey (saturation at least 0.35).
+                assert!(to_hsv(c).1 >= 0.35 - 1e-4, "{seed}: {c:?}");
+                // Evenly spread.
+                assert!((s.at - i as f32 / STOPS as f32).abs() < 1e-5);
+                // Apart from the next one, round the circle.
+                let next = p.stops[(i + 1) % STOPS].color;
+                assert!(
+                    hue_distance(to_hsv(c).0, to_hsv(next).0) >= MIN_HUE_STEP - 1e-3,
+                    "{seed}: {c:?} {next:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_time_of_day_sets_hue_and_calm() {
+        assert_eq!(daylight(3.0), 0.0);
+        assert_eq!(daylight(12.0), 1.0);
+        assert_eq!(daylight(23.5), 0.0);
+        assert!((0.0..1.0).contains(&daylight(19.0)) && daylight(19.0) > 0.0);
+        assert!(daylight(7.0) > 0.0 && daylight(7.0) < 1.0);
+        // Within the range, or the spread of its ends, round the circle.
+        let in_range = |h: f64, (lo, hi): (f64, f64)| {
+            let inside = (h - lo).rem_euclid(1.0) <= hi - lo;
+            inside || hue_distance(h, lo).min(hue_distance(h, hi)) <= SHADE_SPREAD + 1e-3
+        };
+        for seed in 0..100 {
+            let mean = |p: &Palette, f: fn([f32; 3]) -> f64| {
+                p.stops.iter().map(|s| f(s.color)).sum::<f64>() / p.stops.len() as f64
+            };
+            let night = Palette::time_of_day(seed, 2.0);
+            let noon = Palette::time_of_day(seed, 12.0);
+            // Calmer at night: less saturated and dimmer than at noon.
+            assert!(mean(&night, |c| to_hsv(c).1) < mean(&noon, |c| to_hsv(c).1));
+            assert!(mean(&night, |c| to_hsv(c).2) < mean(&noon, |c| to_hsv(c).2));
+            // Night's shades are blues and violets.
+            for s in &night.stops {
+                let (h, sat, _) = to_hsv(s.color);
+                assert!(sat < 1e-3 || in_range(h, day_hues(2.0)), "{seed}: {h}");
+            }
+            assert_eq!(night, Palette::time_of_day(seed, 2.0));
+        }
+    }
+
+    #[test]
+    fn less_random_palettes_are_related_shades() {
+        let a = Palette::shades(7);
+        assert_eq!(a, Palette::shades(7));
+        assert_ne!(a, Palette::shades(8));
+        for seed in 0..200 {
+            let p = Palette::shades(seed);
             assert_eq!(p.stops.len(), STOPS);
             for (i, s) in p.stops.iter().enumerate() {
                 let c = s.color;

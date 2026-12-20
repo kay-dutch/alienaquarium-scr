@@ -108,6 +108,52 @@ pub fn shuffled<T>(mut items: Vec<T>, seed: u64) -> Vec<T> {
     items
 }
 
+/// Worlds that flash at full pace, and the most physics steps a second
+/// each may run: their bodies pulse 3.5-6 times a second, bright and large,
+/// past the photosensitive flash threshold (more than three flashes a
+/// second over a quarter of a third of the screen; WCAG's general flash
+/// rule, measured on every world at 60 fps, 2026-12-20). At Calm's 180 a
+/// second all but three pass; those three run at 120. Multiples of 60, so
+/// every frame rate offered takes a whole number of steps a frame.
+pub const PACED: &[(&str, u32)] = &[
+    ("Ammonites", 180),
+    ("BlueHydras", 180),
+    ("Brittlestar", 180),
+    ("Buttons", 180),
+    ("Caterpillars", 180),
+    ("CrystalSuns", 180),
+    ("Diatoms", 180),
+    ("FlowerJellies", 180),
+    ("Jellyshells", 180),
+    ("Limbs", 180),
+    ("Medley", 180),
+    ("Membranes", 180),
+    ("Nautili", 180),
+    ("PlanktonBloom", 180),
+    ("Puffballs", 180),
+    ("Rainbows", 180),
+    ("ReactionConfusion", 180),
+    ("Spawning", 180),
+    ("SpinyWiggles", 180),
+    ("StarMenagerie", 180),
+    ("Sunbursts", 180),
+    ("Tentacles", 180),
+    ("Trilobites", 180),
+    ("Veinwork", 180),
+    ("CrystalJellies", 120),
+    ("Lace", 120),
+    ("Leaves", 120),
+];
+
+/// Physics steps a frame for `preset` at `fps`: `steps` (the speed
+/// setting's), but no more than its pace allows ([`PACED`]).
+pub fn steps_for(preset: &Preset, steps: u32, fps: u32) -> u32 {
+    PACED
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(&preset.name))
+        .map_or(steps, |&(_, most)| steps.min((most / fps.max(1)).max(1)))
+}
+
 /// How long `preset` plays, from the base slot length: twice as long for
 /// a giant (one organism changes slowly; it needs minutes, not seconds).
 pub fn slot(preset: &Preset, base: Duration) -> Duration {
@@ -133,6 +179,28 @@ pub fn fade(elapsed: Duration, interval: Option<Duration>, fade: Duration) -> f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flashing_worlds_are_paced() {
+        let presets = crate::preset::shipped();
+        for (name, most) in PACED {
+            assert!(
+                presets.iter().any(|p| p.name == *name),
+                "{name} is not shipped"
+            );
+            for fps in crate::settings::FPS_CHOICES {
+                assert_eq!(most % fps, 0, "{name}: {most} at {fps} fps");
+            }
+        }
+        let find = |n: &str| presets.iter().find(|p| p.name == n).unwrap();
+        // Normal at 60 fps is 5 steps a frame; Calm 3.
+        assert_eq!(steps_for(find("FlowerJellies"), 5, 60), 3);
+        assert_eq!(steps_for(find("FlowerJellies"), 10, 30), 6);
+        assert_eq!(steps_for(find("FlowerJellies"), 3, 60), 3);
+        assert_eq!(steps_for(find("Lace"), 5, 60), 2);
+        assert_eq!(steps_for(find("Lace"), 20, 15), 8);
+        assert_eq!(steps_for(find("Orchids"), 8, 60), 8);
+    }
 
     #[test]
     fn the_pool_is_the_finds_and_the_favourites() {

@@ -29,7 +29,8 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
   of a single simulation that covers the whole desktop. A large single
   organism is brought to the centre of the main screen; elsewhere the
   bodies are framed on the screens' thirds.
-- **Palettes**: each world in shades of a colour of its own, or coloured like an
+- **Palettes**: each world in shades of a colour of its own, in random
+  hues from anywhere, or coloured like an
   animal (a tiger, a coral snake, a nudibranch...), or in Fluoddity's
   rainbow.
 - **Subtitles**: each world's name as it begins, in Cinzel.
@@ -69,7 +70,7 @@ The Options button on macOS, Settings in Windows' Screen Saver Settings:
 |---|---|
 | **Play** | **Evolution** (the zoos of the best worlds, evolving: their species mutate, compete and die out), **Showcase** (a quick tour, about ten seconds a world: each of the best followed by a mutating variant of it, then the rest, with two evolution chapters on the way), **Best** (the finds, aphid91's classics, the favourites and the giants, shuffled), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
 | **Each world** | 1, 2, 3, 5 or 10 minutes (giants get twice as long). |
-| **Colours** | Animal palettes, random palettes or the rainbow. |
+| **Colours** | Animal palettes, random palettes (hues from anywhere), less random palettes (shades of one colour, the default), time of day (fresh colours in the morning, anything by day, warm in the evening, deep and calm at night) or the rainbow. |
 | **Framing** | Where the bodies are placed: on the rising diagonal's thirds, the falling diagonal's, any third, or not moved. |
 | **Look** | Glow, or Membranes: bodies' edges lit as skins. |
 | **Speed** | Calm, Normal or Lively: how fast the worlds live. |

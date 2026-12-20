@@ -43,6 +43,10 @@ pub enum PaletteArg {
     Rainbow,
     /// Random shades in a random order, drawn per world.
     Random,
+    /// Related shades of one random hue, drawn per world.
+    LessRandom,
+    /// Less random shades following the time of day (`--hour` to fix it).
+    TimeOfDay,
     /// An animal's colouring (tiger, coral snake, nudibranch...), drawn
     /// per world.
     Animal,
@@ -221,6 +225,11 @@ pub struct Cli {
     /// desk, so bands of one colour lie along the rising diagonal (0: off).
     #[arg(long, default_value_t = fluoddity_gpu::show::HUE_TILT, value_name = "TURNS")]
     pub hue_tilt: f32,
+
+    /// The hour (local, 0-24) the time-of-day palettes follow, instead of
+    /// the clock's (for renders).
+    #[arg(long, value_name = "0-24")]
+    pub hour: Option<f64>,
 
     /// The colour merge: a body whose particles' hues spread round the
     /// wheel moves toward their mean, so it shows a colour rather than the
@@ -467,6 +476,8 @@ impl Cli {
             s.palette = match palette {
                 PaletteArg::Animal => PaletteChoice::Animal,
                 PaletteArg::Random => PaletteChoice::Random,
+                PaletteArg::LessRandom => PaletteChoice::LessRandom,
+                PaletteArg::TimeOfDay => PaletteChoice::TimeOfDay,
                 PaletteArg::Rainbow => PaletteChoice::Rainbow,
             };
         }
