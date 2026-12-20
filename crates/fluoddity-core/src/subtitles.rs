@@ -85,12 +85,39 @@ impl Caption {
     }
 }
 
+/// A preset's name as a caption says it: its words apart, split where a
+/// capital follows a small letter, where an acronym's last capital starts a
+/// word, and before a number after a word ("HungryHungryHippos" "Hungry
+/// Hungry Hippos", "Medusa5" "Medusa 5"); run together, the letters crowd
+/// and their outlines merge.
+pub fn spoken(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(name.len() + 4);
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 {
+            let p = chars[i - 1];
+            let next_small = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            let word = (p.is_lowercase() && c.is_uppercase())
+                || (p.is_uppercase() && c.is_uppercase() && next_small)
+                || (p.is_alphabetic()
+                    && i > 1
+                    && chars[i - 2].is_alphabetic()
+                    && c.is_ascii_digit());
+            if word {
+                out.push(' ');
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The caption of a world led by `lead` with `others` in it.
 pub fn of_world(lead: &Preset, others: &[&Preset]) -> Caption {
-    let mut human = lead.name.clone();
+    let mut human = spoken(&lead.name);
     for o in others {
         human.push_str(" with ");
-        human.push_str(&o.name);
+        human.push_str(&spoken(&o.name));
     }
     Caption::world(&human, &technical(lead))
 }
@@ -259,6 +286,28 @@ pub fn rasterise(caption: &Caption, size: f32) -> Option<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_spoken_as_words() {
+        for (name, said) in [
+            ("HungryHungryHippos", "Hungry Hungry Hippos"),
+            ("AnemoneMeadow", "Anemone Meadow"),
+            ("Medusa5", "Medusa 5"),
+            ("NegativeSpace2", "Negative Space 2"),
+            ("Caterpillars", "Caterpillars"),
+            ("Q-tips", "Q-tips"),
+            ("UFOSwarm", "UFO Swarm"),
+            ("s3-0122", "s3-0122"),
+        ] {
+            assert_eq!(spoken(name), said);
+        }
+        let hippos = crate::preset::find("HungryHungryHippos").unwrap();
+        assert!(
+            of_world(&hippos, &[])
+                .text()
+                .starts_with("Hungry Hungry Hippos  (")
+        );
+    }
 
     #[test]
     fn captions_say_what_they_should() {
