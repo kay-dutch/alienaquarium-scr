@@ -198,6 +198,9 @@ pub enum Play {
     Giants,
     /// The creature finder's finds, shuffled.
     Finds,
+    /// The simple ones (`presets/Simple/`, kept apart from the rest),
+    /// shuffled.
+    Simple,
     /// Every preset, shuffled.
     All,
     /// One preset, without end (its name).
@@ -214,6 +217,7 @@ impl Play {
             "evolution" => Play::Evolution,
             "giants" => Play::Giants,
             "finds" => Play::Finds,
+            "simple" => Play::Simple,
             "all" => Play::All,
             _ => presets
                 .iter()
@@ -230,6 +234,7 @@ impl Play {
             Play::Evolution => "evolution",
             Play::Giants => "giants",
             Play::Finds => "finds",
+            Play::Simple => "simple",
             Play::All => "all",
             Play::One(name) => name,
         }
@@ -251,9 +256,17 @@ impl Play {
                 .collect(),
             Play::Giants => named(crate::showcase::GIANTS),
             Play::Finds => (0..presets.len())
-                .filter(|&i| presets[i].category == "Found")
+                .filter(|&i| {
+                    presets[i].category == "Found" && !crate::preset::is_simple(&presets[i])
+                })
                 .collect(),
-            Play::All | Play::Showcase => (0..presets.len()).collect(),
+            Play::Simple => (0..presets.len())
+                .filter(|&i| crate::preset::is_simple(&presets[i]))
+                .collect(),
+            Play::All => (0..presets.len()).collect(),
+            Play::Showcase => (0..presets.len())
+                .filter(|&i| !crate::preset::is_simple(&presets[i]))
+                .collect(),
             Play::One(name) => named(&[name.as_str()]),
         }
     }
@@ -267,7 +280,9 @@ impl Play {
             Play::One(_) => self.pool(presets),
             Play::Showcase => {
                 let best = Play::Best.pool(presets);
-                let rest = (0..presets.len()).filter(|i| !best.contains(i)).collect();
+                let rest = (0..presets.len())
+                    .filter(|&i| !best.contains(&i) && !crate::preset::is_simple(&presets[i]))
+                    .collect();
                 let mut order = shuffled(best, seed);
                 order.extend(shuffled(rest, seed.wrapping_add(1)));
                 // The evolution chapters: the next zoo from each place on
@@ -300,7 +315,7 @@ impl Play {
         }
         let best_pool = Play::Best.pool(presets);
         let rest: Vec<usize> = (0..presets.len())
-            .filter(|i| !best_pool.contains(i))
+            .filter(|&i| !best_pool.contains(&i) && !crate::preset::is_simple(&presets[i]))
             .collect();
         let mut best = shuffled(best_pool, seed);
         let zoo = |i: usize| lineages(&presets[i]) >= EVOLUTION_LINEAGES;
@@ -387,8 +402,8 @@ pub struct Settings {
     /// Layout version of the file.
     pub version: u32,
     /// What plays: "evolution", "showcase" (a quick tour of all, the best
-    /// first), "best", "giants", "finds", "all", or a preset's name (see
-    /// [`Play`]).
+    /// first), "best", "simple", "giants", "finds", "all", or a preset's
+    /// name (see [`Play`]).
     pub play: String,
     /// Minutes each world plays (giants twice as long).
     pub interval: u32,
@@ -772,13 +787,18 @@ mod tests {
         for &c in &list.chapters {
             assert!(lineages(&list.presets[c]) >= EVOLUTION_LINEAGES);
         }
+        // The showcase plays every world but the simple ones.
+        let shown = presets
+            .iter()
+            .filter(|p| !crate::preset::is_simple(p))
+            .count();
         let paired: Vec<&Preset> = list
             .presets
             .iter()
             .enumerate()
             .filter(|(k, _)| !list.chapters.contains(k))
             .map(|(_, p)| p)
-            .take(list.presets.len() - list.chapters.len() - (presets.len() - best.len()))
+            .take(list.presets.len() - list.chapters.len() - (shown - best.len()))
             .collect();
         let mut kept_pairs = 0;
         for pair in paired.chunks(2) {
@@ -793,10 +813,7 @@ mod tests {
         }
         assert!(kept_pairs >= 1);
         // Each kept partner plays once: two worlds fewer than all live.
-        assert_eq!(
-            list.presets.len(),
-            presets.len() + best.len() - 2 - 2 * kept_pairs
-        );
+        assert_eq!(list.presets.len(), shown + best.len() - 2 - 2 * kept_pairs);
         // Watchers' pair is one of its kept mutants, which plays once.
         let kept = ["Frogspawn", "Fantails", "Watchcells", "Leviathan"];
         let at = list
@@ -815,13 +832,22 @@ mod tests {
             mutant_of(crate::preset::find("Tadpoles").as_ref().unwrap()),
             None
         );
-        // The showcase is everything, the best first.
+        // The showcase is everything but the simple ones, the best first;
+        // Simple is exactly those, All everything.
         let best = Play::Best.pool(&presets);
         let tour = Play::Showcase.order(&presets, 3);
-        assert_eq!(tour.len(), presets.len());
+        let not_simple: Vec<usize> = (0..presets.len())
+            .filter(|&i| !crate::preset::is_simple(&presets[i]))
+            .collect();
+        assert_eq!(tour.len(), not_simple.len());
         let mut sorted = tour.clone();
         sorted.sort_unstable();
-        assert_eq!(sorted, (0..presets.len()).collect::<Vec<_>>());
+        assert_eq!(sorted, not_simple);
+        let simple = Play::parse("simple", &presets);
+        assert_eq!(simple, Play::Simple);
+        assert_eq!(simple.pool(&presets).len(), 99);
+        assert!(simple.pool(&presets).iter().all(|i| !best.contains(i)));
+        assert_eq!(Play::All.pool(&presets).len(), presets.len());
         let mut head = tour[..best.len()].to_vec();
         head.sort_unstable();
         let mut best_sorted = best.clone();
@@ -839,7 +865,10 @@ mod tests {
         );
         assert_eq!(
             Play::Finds.pool(&presets).len(),
-            presets.iter().filter(|p| p.category == "Found").count()
+            presets
+                .iter()
+                .filter(|p| p.category == "Found" && !crate::preset::is_simple(p))
+                .count()
         );
         assert_eq!(Play::All.pool(&presets).len(), presets.len());
         assert_eq!(Play::One("Orchids".into()).pool(&presets).len(), 1);

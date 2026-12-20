@@ -4,9 +4,10 @@ Fluoddity (https://github.com/aphid91/Fluoddity) by aphid91:
 
 - crates/fluoddity-gpu/wgsl/: the simulation and display shaders
   (marked "fluoddity-scr:" where changed);
-- crates/fluoddity-core/presets/Core and Archive: 56 of its 131 presets;
-- crates/fluoddity-core/fixtures/Starcrossed.json and Vacuoles-v9.json: two
-  more, as test data;
+- crates/fluoddity-core/presets/Core and Archive, and Simple/Core and
+  Simple/Archive: its 131 presets (75 of them kept apart as "Simple");
+- crates/fluoddity-core/fixtures/Starcrossed.json and Vacuoles-v9.json:
+  two of them again, as test data;
 - crates/fluoddity-core/fixtures/parity.fixture.json: test values;
 - the logic of crates/fluoddity-core and crates/fluoddity-gpu, ported
   from its TypeScript.
@@ -38,8 +39,9 @@ SOFTWARE.
 fluoddity-scr includes data from Fluoddity-Core
 (https://github.com/aphid91/Fluoddity-Core, commit e61bf75) by aphid91:
 
-- crates/fluoddity-core/presets/Classics: 8 of the presets its page
-  (https://aphid91.github.io/Fluoddity-Core/) shows, as published;
+- crates/fluoddity-core/presets/Classics and Simple/Classics: the 12
+  presets its page (https://aphid91.github.io/Fluoddity-Core/) shows, as
+  published (4 of them kept apart as "Simple");
 - crates/fluoddity-core/fixtures/Vacuoles-v7.json: one more, as test data.
 
 It is under the MIT License:

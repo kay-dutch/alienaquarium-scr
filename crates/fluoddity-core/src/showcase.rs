@@ -74,9 +74,9 @@ pub const GIANTS: &[&str] = &[
     "Manta",
 ];
 
-/// The showcase pool among `presets`: every Found and Classics preset, then
-/// the favourites, the strong ones and the giants that are there, as
-/// indices.
+/// The showcase pool among `presets`: every Found and Classics preset (not
+/// the simple ones), then the favourites, the strong ones and the giants
+/// that are there, as indices.
 pub fn pool(presets: &[Preset]) -> Vec<usize> {
     let named = |names: &[&str]| -> Vec<usize> {
         names
@@ -86,6 +86,7 @@ pub fn pool(presets: &[Preset]) -> Vec<usize> {
     };
     let mut pool: Vec<usize> = (0..presets.len())
         .filter(|&i| matches!(presets[i].category.as_str(), "Found" | "Classics"))
+        .filter(|&i| !crate::preset::is_simple(&presets[i]))
         .collect();
     for i in named(FAVOURITES)
         .into_iter()
@@ -113,7 +114,7 @@ pub fn shuffled<T>(mut items: Vec<T>, seed: u64) -> Vec<T> {
 /// past the photosensitive flash threshold (more than three flashes a
 /// second over a quarter of a third of the screen; WCAG's general flash
 /// rule, measured on every world at 60 fps, 2026-12-20). At Calm's 180 a
-/// second all but three pass; those three run at 120. Multiples of 60, so
+/// second most pass; the rest run at 120, one at 60. Multiples of 60, so
 /// every frame rate offered takes a whole number of steps a frame.
 pub const PACED: &[(&str, u32)] = &[
     ("Ammonites", 180),
@@ -143,6 +144,14 @@ pub const PACED: &[(&str, u32)] = &[
     ("CrystalJellies", 120),
     ("Lace", 120),
     ("Leaves", 120),
+    // The simple ones (measured when they came back, 2026-12-20).
+    ("Halos", 180),
+    ("NestedRings", 180),
+    ("SeaStars", 180),
+    ("SpiralColony", 180),
+    ("Glyphy", 120),
+    // 21 flashes a second at full pace, still failing at 120.
+    ("RubberBands", 60),
 ];
 
 /// Physics steps a frame for `preset` at `fps`: `steps` (the speed
@@ -206,7 +215,9 @@ mod tests {
     fn the_pool_is_the_finds_and_the_favourites() {
         let presets = crate::preset::shipped();
         let pool = pool(&presets);
-        let whole = |p: &Preset| matches!(p.category.as_str(), "Found" | "Classics");
+        let whole = |p: &Preset| {
+            matches!(p.category.as_str(), "Found" | "Classics") && !crate::preset::is_simple(p)
+        };
         let found = presets.iter().filter(|p| whole(p)).count();
         // The lists overlap (a favourite can be a giant, a giant can be a
         // find): count distinct, not Found.

@@ -1289,9 +1289,10 @@ thread_local! {
 
 /// The collections the Play popup offers before the worlds: their titles
 /// and their `play` values.
-const COLLECTIONS: [(&str, &str); 6] = [
+const COLLECTIONS: [(&str, &str); 7] = [
     ("Showcase (a quick tour of all, the best first)", "showcase"),
     ("Best", "best"),
+    ("Simple", "simple"),
     ("Evolution", "evolution"),
     ("Giants", "giants"),
     ("Finds", "finds"),

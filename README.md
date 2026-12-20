@@ -18,13 +18,15 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
 
 <sub>AnemoneMeadow: flower discs trailing filaments among small jellies.</sub>
 
-- **134 worlds**, chosen by eye: 56 of Fluoddity-Web's presets,
+- **242 worlds.** **143 chosen by eye**: 56 of Fluoddity-Web's presets,
   8 of those aphid91 shows on
   [Fluoddity-Core's page](https://aphid91.github.io/Fluoddity-Core/)
-  (Hungry Hungry Hippos, Bubbles, Cilia...), and 70 found by a search over
+  (Hungry Hungry Hippos, Bubbles, Cilia...), and 79 found by a search over
   the rules, among them ecosystems where two species share one world,
   multicellular creatures, and metamorphoses, where still creatures change
-  into others and set off.
+  into others and set off. And **99 simpler ones** in a selection of their
+  own: the rest of the presets (all of Fluoddity-Web's 131 and the 12
+  Classics ship), and finds that did not make the cut.
 - **One world across every monitor**: the screens show their own parts
   of a single simulation that covers the whole desktop. A large single
   organism is brought to the centre of the main screen; elsewhere the
@@ -68,7 +70,7 @@ The Options button on macOS, Settings in Windows' Screen Saver Settings:
 
 | | |
 |---|---|
-| **Play** | **Evolution** (the zoos of the best worlds, evolving: their species mutate, compete and die out), **Showcase** (a quick tour, about ten seconds a world: each of the best followed by a mutating variant of it, then the rest, with two evolution chapters on the way), **Best** (the finds, aphid91's classics, the favourites and the giants, shuffled), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
+| **Play** | **Evolution** (the zoos of the best worlds, evolving: their species mutate, compete and die out), **Showcase** (a quick tour, about ten seconds a world: each of the best followed by a mutating variant of it, then the rest, with two evolution chapters on the way), **Best** (the finds, aphid91's classics, the favourites and the giants, shuffled), **Simple** (the simpler worlds, kept apart), **Giants** (the big single organisms), **Finds**, **All**, or any one world by name, played without end. |
 | **Each world** | 1, 2, 3, 5 or 10 minutes (giants get twice as long). |
 | **Colours** | Animal palettes, random palettes (hues from anywhere), less random palettes (shades of one colour, the default), time of day (fresh colours in the morning, anything by day, warm in the evening, deep and calm at night) or the rainbow. |
 | **Framing** | Where the bodies are placed: on the rising diagonal's thirds, the falling diagonal's, any third, or not moved. |

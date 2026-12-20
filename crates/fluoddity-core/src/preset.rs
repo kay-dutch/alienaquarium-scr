@@ -84,6 +84,13 @@ pub fn shipped() -> Vec<Preset> {
         .collect()
 }
 
+/// Whether `preset` is one of the simple ones (`presets/Simple/`): shipped,
+/// but played only by their own selection (`settings::Play::Simple`) and
+/// All, never by the Best, the showcase, evolution or the finds.
+pub fn is_simple(preset: &Preset) -> bool {
+    SIMPLE.contains(&preset.name.as_str())
+}
+
 /// Every `.json` preset file in `dir`, by name, in category "Found".
 pub fn read_dir(dir: &std::path::Path) -> Result<Vec<Preset>, PresetError> {
     let err = |e: std::io::Error| PresetError::Format(format!("{}: {e}", dir.display()));
@@ -469,10 +476,20 @@ mod tests {
 
     #[test]
     fn every_shipped_preset_reads() {
-        let presets = shipped();
-        assert_eq!(presets.len(), 134);
+        let all = shipped();
+        assert_eq!(all.len(), 242);
+        // The simple ones, kept apart: 11 Core, 64 Archive, 4 Classics, 20
+        // Found, each in its category.
+        let simple: Vec<&Preset> = all.iter().filter(|p| is_simple(p)).collect();
+        assert_eq!(simple.len(), 99);
+        assert_eq!(
+            simple.iter().filter(|p| p.category == "Archive").count(),
+            64
+        );
+        let presets: Vec<&Preset> = all.iter().filter(|p| !is_simple(p)).collect();
+        assert_eq!(presets.len(), 143);
         assert_eq!(presets.iter().filter(|p| p.category == "Core").count(), 11);
-        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 70);
+        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 79);
         assert_eq!(
             presets.iter().filter(|p| p.category == "Classics").count(),
             8
