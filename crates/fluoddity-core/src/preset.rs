@@ -470,9 +470,9 @@ mod tests {
     #[test]
     fn every_shipped_preset_reads() {
         let presets = shipped();
-        assert_eq!(presets.len(), 127);
+        assert_eq!(presets.len(), 134);
         assert_eq!(presets.iter().filter(|p| p.category == "Core").count(), 11);
-        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 63);
+        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 70);
         assert_eq!(
             presets.iter().filter(|p| p.category == "Classics").count(),
             8

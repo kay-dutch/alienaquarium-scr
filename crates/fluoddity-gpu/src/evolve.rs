@@ -101,6 +101,7 @@ impl Sample {
             PENDING => Ok(None),
             FAILED => Err(anyhow::anyhow!("mapping an evolution sample failed")),
             _ => {
+                let t0 = std::time::Instant::now();
                 let positions = {
                     let data = self
                         .staging
@@ -118,6 +119,7 @@ impl Sample {
                         .collect()
                 };
                 self.staging.unmap();
+                tracing::info!(ms = t0.elapsed().as_secs_f64() * 1e3, "TIMING read sample");
                 Ok(Some(positions))
             }
         }
@@ -283,7 +285,10 @@ impl Evolver {
         };
         self.second = None;
         let first = self.first_read.take().unwrap_or_default();
-        self.judge(gpu, simulation, &first, &second)
+        let t0 = std::time::Instant::now();
+        let r = self.judge(gpu, simulation, &first, &second);
+        tracing::info!(ms = t0.elapsed().as_secs_f64() * 1e3, "TIMING judge");
+        r
     }
 
     /// The next slice of a birth under way.

@@ -18,12 +18,13 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
 
 <sub>AnemoneMeadow: flower discs trailing filaments among small jellies.</sub>
 
-- **127 worlds**, chosen by eye from 226: 56 of Fluoddity-Web's presets,
+- **134 worlds**, chosen by eye: 56 of Fluoddity-Web's presets,
   8 of those aphid91 shows on
   [Fluoddity-Core's page](https://aphid91.github.io/Fluoddity-Core/)
-  (Hungry Hungry Hippos, Bubbles, Cilia...), and 63 found by a search over
-  the rules, among them ecosystems where two species share one world and
-  multicellular creatures.
+  (Hungry Hungry Hippos, Bubbles, Cilia...), and 70 found by a search over
+  the rules, among them ecosystems where two species share one world,
+  multicellular creatures, and metamorphoses, where still creatures change
+  into others and set off.
 - **One world across every monitor**: the screens show their own parts
   of a single simulation that covers the whole desktop. A large single
   organism is brought to the centre of the main screen; elsewhere the
