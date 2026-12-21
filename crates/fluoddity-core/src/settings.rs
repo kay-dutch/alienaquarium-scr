@@ -172,7 +172,7 @@ fn live_mutant(parent: &Preset, rng: &mut crate::search::Rng) -> Preset {
 }
 
 /// The lineages of `preset`'s world: its cohorts, all species counted.
-fn lineages(preset: &Preset) -> usize {
+pub(crate) fn lineages(preset: &Preset) -> usize {
     preset
         .saved
         .configs
@@ -252,7 +252,7 @@ impl Play {
             Play::Best => crate::showcase::pool(presets),
             Play::Evolution => crate::showcase::pool(presets)
                 .into_iter()
-                .filter(|&i| lineages(&presets[i]) >= EVOLUTION_LINEAGES)
+                .filter(|&i| crate::showcase::evolves(&presets[i]))
                 .collect(),
             Play::Giants => named(crate::showcase::GIANTS),
             Play::Finds => (0..presets.len())
@@ -287,7 +287,7 @@ impl Play {
                 order.extend(shuffled(rest, seed.wrapping_add(1)));
                 // The evolution chapters: the next zoo from each place on
                 // is brought forward to it.
-                let zoo = |i: usize| lineages(&presets[i]) >= EVOLUTION_LINEAGES;
+                let zoo = |i: usize| crate::showcase::evolves(&presets[i]);
                 for at in CHAPTERS {
                     if let Some(from) = (at..order.len()).find(|&k| zoo(order[k])) {
                         order.swap(at, from);
@@ -318,7 +318,7 @@ impl Play {
             .filter(|&i| !best_pool.contains(&i) && !crate::preset::is_simple(&presets[i]))
             .collect();
         let mut best = shuffled(best_pool, seed);
-        let zoo = |i: usize| lineages(&presets[i]) >= EVOLUTION_LINEAGES;
+        let zoo = |i: usize| crate::showcase::evolves(&presets[i]);
         // The chapters' zoos: the first two of the Best, out of the pairs.
         let mut zoos = Vec::new();
         while zoos.len() < CHAPTER_AFTER_PAIRS.len() {
@@ -387,7 +387,7 @@ impl Play {
                 .filter(|&at| {
                     order
                         .get(at)
-                        .is_some_and(|&i| lineages(&presets[i]) >= EVOLUTION_LINEAGES)
+                        .is_some_and(|&i| crate::showcase::evolves(&presets[i]))
                 })
                 .collect(),
             _ => Vec::new(),

@@ -154,6 +154,21 @@ pub const PACED: &[(&str, u32)] = &[
     ("RubberBands", 60),
 ];
 
+/// Worlds kept out of evolution (Play "evolution" and the showcase's
+/// chapters), though they stay in the Best: they cover the screen with one
+/// pattern (a maze, a net of threads, rods) in which a birth cannot be
+/// seen (the owner, 2026-12-20).
+pub const NOT_EVOLVING: &[&str] = &["Circuits", "Millipedes", "Paperclips2"];
+
+/// Whether `preset` can play evolving: enough lineages to compete
+/// ([`crate::settings::EVOLUTION_LINEAGES`]) and not in [`NOT_EVOLVING`].
+pub fn evolves(preset: &Preset) -> bool {
+    crate::settings::lineages(preset) >= crate::settings::EVOLUTION_LINEAGES
+        && !NOT_EVOLVING
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&preset.name))
+}
+
 /// Physics steps a frame for `preset` at `fps`: `steps` (the speed
 /// setting's), but no more than its pace allows ([`PACED`]).
 pub fn steps_for(preset: &Preset, steps: u32, fps: u32) -> u32 {
@@ -188,6 +203,23 @@ pub fn fade(elapsed: Duration, interval: Option<Duration>, fade: Duration) -> f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_worlds_do_not_evolve() {
+        let presets = crate::preset::shipped();
+        for n in NOT_EVOLVING {
+            let p = presets
+                .iter()
+                .find(|p| p.name == *n)
+                .unwrap_or_else(|| panic!("{n}"));
+            assert!(!evolves(p), "{n}");
+        }
+        let hippos = presets
+            .iter()
+            .find(|p| p.name == "HungryHungryHippos")
+            .unwrap();
+        assert!(evolves(hippos));
+    }
 
     #[test]
     fn flashing_worlds_are_paced() {

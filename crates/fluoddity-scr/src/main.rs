@@ -456,6 +456,9 @@ fn dump(cli: &Cli, plan: Plan, with: &[&Preset], out: Out<'_>) -> Result<()> {
             gap: cli
                 .gap
                 .unwrap_or(fluoddity_core::evolution::Policy::default().gap),
+            patience: cli
+                .patience
+                .unwrap_or(fluoddity_core::evolution::Policy::default().patience),
             seed: cli.seed,
         }),
     });
@@ -953,6 +956,7 @@ fn main() -> Result<()> {
                         lineages: None,
                         generation_seconds: fluoddity_gpu::show::GENERATION_SECONDS,
                         gap: fluoddity_core::evolution::Policy::default().gap,
+                        patience: fluoddity_core::evolution::Policy::default().patience,
                         seed: clock_seed(),
                     }),
                 },

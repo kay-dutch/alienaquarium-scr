@@ -111,6 +111,12 @@ pub struct Policy {
     pub max_share: f32,
     /// How far a child's rule is mutated from its parent's.
     pub amount: f64,
+    /// Scoring rounds without a birth after which the gap is waived (0:
+    /// never), so that a world whose lineages all score alike still
+    /// evolves: the owner wants every Evolution world evolving within its
+    /// first minute (a rich world like Hungry Hungry Hippos gave no birth in
+    /// five).
+    pub patience: u32,
 }
 
 impl Default for Policy {
@@ -119,7 +125,18 @@ impl Default for Policy {
             gap: 0.25,
             max_share: 0.34,
             amount: 0.2,
+            patience: 2,
         }
+    }
+}
+
+/// The gap a birth needs after `quiet` scoring rounds without one: the
+/// policy's, or none once its patience has run out.
+pub fn gap_for(policy: &Policy, quiet: u32) -> f32 {
+    if policy.patience > 0 && quiet >= policy.patience {
+        0.0
+    } else {
+        policy.gap
     }
 }
 
@@ -284,6 +301,19 @@ pub fn birth_words(name: &str, depth: u32, nth: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patience_waives_the_gap() {
+        let p = Policy::default();
+        assert_eq!(gap_for(&p, 0), p.gap);
+        assert_eq!(gap_for(&p, p.patience - 1), p.gap);
+        assert_eq!(gap_for(&p, p.patience), 0.0);
+        let never = Policy {
+            patience: 0,
+            ..Policy::default()
+        };
+        assert_eq!(gap_for(&never, 100), never.gap);
+    }
 
     #[test]
     fn a_newborn_turns_to_a_new_colour() {

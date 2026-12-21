@@ -174,6 +174,8 @@ pub struct Evolver {
     names: Vec<String>,
     /// Scoring rounds so far, and births so far.
     rounds: u64,
+    /// Scoring rounds since the last birth (or the start).
+    quiet: u32,
     generation: u64,
     rng: Rng,
     /// The last generation's verdicts, for the host to show.
@@ -226,6 +228,7 @@ impl Evolver {
             children: vec![0; slots],
             names: evolution::lineage_names(seed, slots),
             rounds: 0,
+            quiet: 0,
             generation: 0,
             rng: Rng::new(seed),
             verdicts: Vec::new(),
@@ -383,12 +386,14 @@ impl Evolver {
             .take(n)
             .map(|b| b.is_some_and(|b| self.rounds < b + GRACE))
             .collect();
-        let Some(replacement) = evolution::select(
-            &self.verdicts,
-            &self.founders[..n],
-            &protected,
-            &self.policy,
-        ) else {
+        // A world quiet for too long breeds anyway (`Policy::patience`).
+        let gap = evolution::gap_for(&self.policy, self.quiet);
+        let forced = gap < self.policy.gap;
+        let policy = Policy { gap, ..self.policy };
+        let Some(replacement) =
+            evolution::select(&self.verdicts, &self.founders[..n], &protected, &policy)
+        else {
+            self.quiet += 1;
             tracing::debug!(
                 best = format_args!(
                     "{:.2}",
@@ -398,6 +403,7 @@ impl Evolver {
             );
             return Ok(None);
         };
+        self.quiet = 0;
         // Every tissue of the parent, bred into the dead lineage's slots,
         // all turned to one new colour.
         let turn = evolution::newborn_hue_turn(&mut self.rng);
@@ -458,6 +464,7 @@ impl Evolver {
             dead = birth.dead,
             parent = birth.parent,
             founder = birth.founder,
+            forced,
             dead_score = format_args!("{:.2}", birth.scores.0),
             parent_score = format_args!("{:.2}", birth.scores.1),
             "birth"

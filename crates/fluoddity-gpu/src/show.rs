@@ -109,6 +109,9 @@ pub struct Evolve {
     /// How far the worst lineage must trail the best for a birth
     /// (`Policy::gap`).
     pub gap: f32,
+    /// Scoring rounds without a birth before one is forced
+    /// (`Policy::patience`; 0 never).
+    pub patience: u32,
     /// Children's mutations are drawn from this.
     pub seed: u64,
 }
@@ -176,6 +179,7 @@ impl ShowOptions {
             lineages: None,
             generation_seconds: GENERATION_SECONDS,
             gap: Policy::default().gap,
+            patience: Policy::default().patience,
             seed,
         });
         let fps = settings.fps;
@@ -517,6 +521,7 @@ impl Show {
                 lineages: None,
                 generation_seconds: CHAPTER_GENERATION_SECONDS,
                 gap: CHAPTER_GAP,
+                patience: Policy::default().patience,
                 seed: self.options.tour.unwrap_or(0),
             })
         })
@@ -808,6 +813,15 @@ impl Show {
         }
         self.metamorphose();
         let birth = self.evolve(gpu);
+        if let Some(b) = birth {
+            // When, into the world (the evolution list is chosen by how
+            // soon and how often its worlds give birth).
+            tracing::info!(
+                generation = b.generation,
+                at = format_args!("{:.1}", self.time - self.slot_start),
+                "born"
+            );
+        }
         if let Some(b) = birth
             && self.options.title.is_some()
             && let Some(words) = self.evolver.as_ref().map(|e| e.words(&b))
@@ -837,6 +851,7 @@ impl Show {
                 desk,
                 Policy {
                     gap: evolve.gap,
+                    patience: evolve.patience,
                     ..Policy::default()
                 },
                 evolve.generation_seconds,

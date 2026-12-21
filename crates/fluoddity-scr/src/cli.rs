@@ -267,6 +267,11 @@ pub struct Cli {
     #[arg(long, value_name = "SCORE")]
     pub gap: Option<f32>,
 
+    /// With --evolve: scoring rounds without a birth before one is forced
+    /// (the show's 2; 0 never).
+    #[arg(long, value_name = "ROUNDS")]
+    pub patience: Option<u32>,
+
     /// Other species to put in each preset's world (names, any case):
     /// they share it, the preset's world settings lead.
     #[arg(long, value_delimiter = ',', value_name = "NAME,...")]
