@@ -134,6 +134,18 @@ pub const PERSISTENCE: (f64, f64) = (0.93, 0.992);
 
 /// A candidate from `parent`, of `kind`, notes saying where it came from.
 pub fn candidate(parent: &Preset, kind: Kind, rng: &mut Rng) -> SavedConfig {
+    candidate_with(parent, kind, VARIANT_AMOUNT, rng)
+}
+
+/// [`candidate`], a [`Kind::Variant`]'s rule mutated by `variant_amount`
+/// instead of [`VARIANT_AMOUNT`] (a family's search can take larger steps
+/// with the physics still kept).
+pub fn candidate_with(
+    parent: &Preset,
+    kind: Kind,
+    variant_amount: f64,
+    rng: &mut Rng,
+) -> SavedConfig {
     let mut saved = parent.saved.clone();
     let config: &mut SimulationConfig = &mut saved.configs[0];
     match kind {
@@ -159,7 +171,7 @@ pub fn candidate(parent: &Preset, kind: Kind, rng: &mut Rng) -> SavedConfig {
             }
         }
         Kind::Variant => {
-            config.rule = mutate_rule(&config.rule, VARIANT_AMOUNT, rng);
+            config.rule = mutate_rule(&config.rule, variant_amount, rng);
         }
     }
     if kind != Kind::Variant {

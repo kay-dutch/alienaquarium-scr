@@ -200,6 +200,11 @@ pub struct Cli {
     #[arg(long)]
     pub variants: bool,
 
+    /// With --search --variants: how far the rule is mutated (default the
+    /// showcase's 0.06; the NegativeSpace family searches about 0.1).
+    #[arg(long, value_name = "AMOUNT")]
+    pub amount: Option<f64>,
+
     /// With --window and --preset-dir: judge DIR's presets one by one,
     /// each played without end: Space appends "NAME ok" to FILE, Esc "NAME
     /// drop", and either goes on to the next (q quits; presets already in

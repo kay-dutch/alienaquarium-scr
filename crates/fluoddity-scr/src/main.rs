@@ -231,7 +231,7 @@ fn survey_options<'a>(
 /// `--search`: write `--candidates` new presets into DIR/presets and
 /// survey them into DIR, keeping the last moment's frame of each.
 fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
-    use fluoddity_core::search::{Kind, Rng, candidate};
+    use fluoddity_core::search::{Kind, Rng, candidate_with};
     let names: Vec<String> = match &cli.from {
         Some(names) => names.clone(),
         None => fluoddity_core::showcase::FAVOURITES
@@ -309,7 +309,12 @@ fn search(cli: &Cli, presets: &[Preset], dir: &Path) -> Result<()> {
             } else {
                 Kind::Mutant
             };
-            let saved = candidate(parent, kind, &mut rng);
+            let saved = candidate_with(
+                parent,
+                kind,
+                cli.amount.unwrap_or(fluoddity_core::search::VARIANT_AMOUNT),
+                &mut rng,
+            );
             let name = format!(
                 "s{}-{:04}-{}-{}",
                 cli.seed,

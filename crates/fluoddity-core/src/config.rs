@@ -38,7 +38,9 @@ impl Boundary {
 pub enum InitialConditions {
     /// One cell per cohort, in a grid over the world.
     Grid = 0,
-    /// Each cohort at a random point of the world.
+    /// Every particle at a random point of the world (the position hashes the
+    /// continuous cohort value, so the cohorts mix: the desktop's
+    /// "homogenous start", and the only start Fluoddity-Core's page has).
     Random = 1,
     /// Everyone near the centre.
     Center = 2,
