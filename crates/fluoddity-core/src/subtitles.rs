@@ -321,6 +321,11 @@ mod tests {
             Caption::world(&p.name, &technical(&p)).text(),
             "Caterpillars  (s3-0122)"
         );
+        let n = crate::preset::find("Peonies").unwrap();
+        assert_eq!(
+            Caption::world(&n.name, &technical(&n)).text(),
+            "Peonies  (NMR1)"
+        );
         let o = crate::preset::find("Orchids").unwrap();
         assert_eq!(technical(&o), format!("Fluoddity {}", o.category));
         assert_eq!(Caption::world("X", "").text(), "X");
@@ -333,10 +338,14 @@ mod tests {
             .filter(|p| p.category == "Found")
         {
             let t = technical(p);
+            // s: a search's, e: an ecosystem pair's, c: a cell-type search's
+            // candidate; NMR: the NegativeSpace family's own numbering
+            // (NegativeSpace mutant, the owner's label).
+            let nmr = t
+                .strip_prefix("NMR")
+                .is_some_and(|n| n.parse::<u32>().is_ok());
             assert!(
-                // s: a search's, e: an ecosystem pair's, c: a cell-type
-                // search's candidate.
-                t.len() >= 7 && t.starts_with(['s', 'e', 'c']) && t.contains('-'),
+                nmr || (t.len() >= 7 && t.starts_with(['s', 'e', 'c']) && t.contains('-')),
                 "{}: {t:?}",
                 p.name
             );

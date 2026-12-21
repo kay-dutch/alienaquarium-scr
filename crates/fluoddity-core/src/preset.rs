@@ -477,7 +477,7 @@ mod tests {
     #[test]
     fn every_shipped_preset_reads() {
         let all = shipped();
-        assert_eq!(all.len(), 242);
+        assert_eq!(all.len(), 251);
         // The simple ones, kept apart: 11 Core, 64 Archive, 4 Classics, 20
         // Found, each in its category.
         let simple: Vec<&Preset> = all.iter().filter(|p| is_simple(p)).collect();
@@ -487,9 +487,9 @@ mod tests {
             64
         );
         let presets: Vec<&Preset> = all.iter().filter(|p| !is_simple(p)).collect();
-        assert_eq!(presets.len(), 143);
+        assert_eq!(presets.len(), 152);
         assert_eq!(presets.iter().filter(|p| p.category == "Core").count(), 11);
-        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 79);
+        assert_eq!(presets.iter().filter(|p| p.category == "Found").count(), 88);
         assert_eq!(
             presets.iter().filter(|p| p.category == "Classics").count(),
             8
