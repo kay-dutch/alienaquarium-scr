@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "fluoddity-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "ab_glyph",
  "serde",
@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "fluoddity-gpu"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "fluoddity-saver"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "cc",
@@ -582,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "fluoddity-scr"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "clap",
