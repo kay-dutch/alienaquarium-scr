@@ -37,10 +37,11 @@ const FREE_LIST_DUMMY_SIZE: u64 = 16;
 /// takes: one slot per cohort.
 const PER_COHORT: &[(&str, f64)] = &[("CONFIG_PER_COHORT", 1.0)];
 /// Sub-step counts wrap below this, skipping 0 (the reset sentinel). The
-/// shaders hash `f32(frame)`, which stops telling neighbours apart above
-/// 2²⁴; a screensaver may run that long (15 hours at 300 steps a second),
-/// a browser tab rarely did.
-const FRAME_WRAP: i32 = 1 << 23;
+/// shaders hash `f32(frame)` and `f32(frame) + 0.25` (the deposit's draw):
+/// above 2²² a float steps by 0.5, the quarter rounds away and the deposit
+/// draws what the sensor jitter draws. A screensaver may run that long (four
+/// hours at 300 steps a second); a browser tab rarely did.
+const FRAME_WRAP: i32 = 1 << 22;
 
 /// A canvas texture.
 #[derive(Debug)]
