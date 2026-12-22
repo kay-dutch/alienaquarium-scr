@@ -103,6 +103,29 @@ const ADD: wgpu::BlendState = wgpu::BlendState {
     },
 };
 
+/// Ours: a target the bloom's compute pass can also write (storage).
+fn storage_target(device: &wgpu::Device, label: &str, size: [u32; 2]) -> Target {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HDR_FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    Target {
+        _texture: texture,
+        view,
+    }
+}
+
 /// A render pipeline over a 4-vertex strip.
 fn pipeline(
     device: &wgpu::Device,
@@ -244,9 +267,17 @@ pub struct Display {
     /// never more than two).
     trail_groups: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
 
-    bloom_down_pipeline: wgpu::RenderPipeline,
-    bloom_up_pipeline: wgpu::RenderPipeline,
+    /// Ours: the bloom chain as compute dispatches in one compute pass
+    /// (`bloomCompute.wgsl`): nine render passes cost the CPU ~0.6 ms a
+    /// frame in wgpu and Metal, whatever their size.
+    bloom_down_pipeline: wgpu::ComputePipeline,
+    bloom_up_pipeline: wgpu::ComputePipeline,
+    /// The downsampled levels.
     bloom_mips: Vec<(Target, [u32; 2])>,
+    /// Ours: the upsampled levels, `bloom_ups[i]` = level i plus the
+    /// upsample of the next (the render path added into `bloom_mips[i]`);
+    /// `bloom_ups[0]` is the bloom.
+    _bloom_ups: Vec<Target>,
     bloom_down_uniforms: wgpu::Buffer,
     bloom_up_uniforms: wgpu::Buffer,
     bloom_stride: u64,
@@ -255,7 +286,7 @@ pub struct Display {
     /// The downsample groups, `[direct][level]`: level 0 reads the frame
     /// (the HDR target itself when `direct`, else the accumulator).
     bloom_down_groups: [Vec<wgpu::BindGroup>; 2],
-    /// The upsample groups, by the level they read.
+    /// The upsample groups, by the level they read (1 to the last).
     bloom_up_groups: Vec<wgpu::BindGroup>,
 
     assembly_pipeline: wgpu::RenderPipeline,
@@ -550,40 +581,56 @@ impl Display {
         });
 
         // Bloom.
+        let compute = wgpu::ShaderStages::COMPUTE;
         let bloom_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bloom"),
             entries: &[
-                uniform_entry(0, fragment, Some(d::BLOOM_UNIFORM_SIZE)),
-                texture(1, fragment),
-                sampler(2, fragment),
+                uniform_entry(0, compute, Some(d::BLOOM_UNIFORM_SIZE)),
+                texture(1, compute),
+                sampler(2, compute),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: compute,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: HDR_FORMAT,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+                texture(4, compute),
             ],
         });
-        let module = shader(device, "bloomDownsample", shaders::BLOOM_DOWNSAMPLE);
-        let bloom_down_pipeline = pipeline(
-            device,
-            "bloom downsample",
-            &[&bloom_layout],
-            &module,
-            "fullscreen_vs",
-            HDR_FORMAT,
-            None,
-        );
-        let module = shader(device, "bloomUpsample", shaders::BLOOM_UPSAMPLE);
-        let bloom_up_pipeline = pipeline(
-            device,
-            "bloom upsample",
-            &[&bloom_layout],
-            &module,
-            "fullscreen_vs",
-            HDR_FORMAT,
-            Some(ADD),
-        );
+        let module = shader(device, "bloomCompute", shaders::BLOOM_COMPUTE);
+        let bloom_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("bloom"),
+                bind_group_layouts: &[Some(&bloom_layout)],
+                immediate_size: 0,
+            });
+        let bloom_compute = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("bloom"),
+                layout: Some(&bloom_pipeline_layout),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let bloom_down_pipeline = bloom_compute("cs_down");
+        let bloom_up_pipeline = bloom_compute("cs_up");
         let align = u64::from(device.limits().min_uniform_buffer_offset_alignment);
         let bloom_stride = (d::BLOOM_UNIFORM_SIZE as u64).div_ceil(align) * align;
         let bloom_mips: Vec<(Target, [u32; 2])> = d::bloom_sizes(rendered[0], rendered[1])
             .iter()
             .enumerate()
-            .map(|(i, &s)| (target(device, &format!("bloom mip {i}"), s, HDR_FORMAT), s))
+            .map(|(i, &s)| (storage_target(device, &format!("bloom mip {i}"), s), s))
+            .collect();
+        let bloom_ups: Vec<Target> = bloom_mips[..BLOOM_LEVELS - 1]
+            .iter()
+            .enumerate()
+            .map(|(i, &(_, s))| storage_target(device, &format!("bloom up {i}"), s))
             .collect();
         let bloom_down_uniforms = uniforms(
             device,
@@ -643,7 +690,10 @@ impl Display {
             [1, 1],
             wgpu::TextureFormat::Rgba16Float,
         );
-        let bloom_group = |uniforms: &wgpu::Buffer, texture: &wgpu::TextureView| {
+        let bloom_group = |uniforms: &wgpu::Buffer,
+                           source: &wgpu::TextureView,
+                           out: &wgpu::TextureView,
+                           base: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("bloom"),
                 layout: &bloom_layout,
@@ -658,17 +708,26 @@ impl Display {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::TextureView(texture),
+                        resource: wgpu::BindingResource::TextureView(source),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::Sampler(&sampler_),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(out),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(base),
                     },
                 ],
             })
         };
         // [accumulator, hdr]: the frame's source by `direct`.
         let sources = [&accum.view, &hdr.view];
+        // A downsample reads no base: any texture it does not write will do.
         let bloom_down_groups = sources.map(|source| {
             (0..BLOOM_LEVELS)
                 .map(|i| {
@@ -677,16 +736,34 @@ impl Display {
                     } else {
                         &bloom_mips[i - 1].0.view
                     };
-                    bloom_group(&bloom_down_uniforms, src)
+                    bloom_group(
+                        &bloom_down_uniforms,
+                        src,
+                        &bloom_mips[i].0.view,
+                        &dummy_hdr.view,
+                    )
                 })
                 .collect()
         });
-        let bloom_up_groups = bloom_mips
-            .iter()
-            .map(|(mip, _)| bloom_group(&bloom_up_uniforms, &mip.view))
+        // Upsample i reads level i (the last one downsampled, the others as
+        // upsampled) and adds it into level i - 1.
+        let bloom_up_groups = (1..BLOOM_LEVELS)
+            .map(|i| {
+                let src = if i == BLOOM_LEVELS - 1 {
+                    &bloom_mips[i].0.view
+                } else {
+                    &bloom_ups[i].view
+                };
+                bloom_group(
+                    &bloom_up_uniforms,
+                    src,
+                    &bloom_ups[i - 1].view,
+                    &bloom_mips[i - 1].0.view,
+                )
+            })
             .collect();
         let assembly_groups = sources.map(|source| {
-            [&dummy_hdr.view, &bloom_mips[0].0.view].map(|bloom| {
+            [&dummy_hdr.view, &bloom_ups[0].view].map(|bloom| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("frame assembly textures"),
                     layout: &assembly_texture_layout,
@@ -757,6 +834,7 @@ impl Display {
             bloom_down_pipeline,
             bloom_up_pipeline,
             bloom_mips,
+            _bloom_ups: bloom_ups,
             bloom_down_uniforms,
             bloom_up_uniforms,
             bloom_stride,
@@ -1244,28 +1322,23 @@ impl Display {
             self.bloom_written = Some(settings);
         }
         let down = &self.bloom_down_groups[usize::from(self.direct)];
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("bloom"),
+            timestamp_writes: crate::timing::compute("bloom"),
+        });
+        let groups = |size: [u32; 2]| (size[0].div_ceil(8), size[1].div_ceil(8));
+        pass.set_pipeline(&self.bloom_down_pipeline);
         for (i, group) in down.iter().enumerate() {
-            draw(
-                encoder,
-                "bloom down",
-                &self.bloom_mips[i].0.view,
-                BLACK,
-                &self.bloom_down_pipeline,
-                &[(group, &[(i * stride) as u32])],
-                1,
-            );
+            pass.set_bind_group(0, group, &[(i * stride) as u32]);
+            let (x, y) = groups(self.bloom_mips[i].1);
+            pass.dispatch_workgroups(x, y, 1);
         }
-        // `Load`: the upsample adds into what the downsample left there.
+        // The upsamples, smallest first, each adding into the level above it.
+        pass.set_pipeline(&self.bloom_up_pipeline);
         for i in (1..BLOOM_LEVELS).rev() {
-            draw(
-                encoder,
-                "bloom up",
-                &self.bloom_mips[i - 1].0.view,
-                wgpu::LoadOp::Load,
-                &self.bloom_up_pipeline,
-                &[(&self.bloom_up_groups[i], &[(i * stride) as u32])],
-                1,
-            );
+            pass.set_bind_group(0, &self.bloom_up_groups[i - 1], &[(i * stride) as u32]);
+            let (x, y) = groups(self.bloom_mips[i - 1].1);
+            pass.dispatch_workgroups(x, y, 1);
         }
     }
 }
