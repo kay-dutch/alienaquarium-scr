@@ -317,6 +317,16 @@ pub struct Display {
     page: Option<(Target, wgpu::BindGroup)>,
     /// How far the page has turned, 0..1; none: no page.
     pub page_turn: Option<f32>,
+    /// Ours: rings on the water between worlds (`ripples.wgsl`), over the
+    /// same sheet: the pipeline, its layout and uniforms, and the new
+    /// world's frame (fresh) with the group binding both pictures.
+    ripple_pipeline: wgpu::RenderPipeline,
+    ripple_layout: wgpu::BindGroupLayout,
+    ripple_uniforms: wgpu::Buffer,
+    fresh: Option<(Target, wgpu::BindGroup)>,
+    /// This frame's water, in this screen's pixels; none: no rings (a
+    /// page turn, if any, instead).
+    pub ripples: Option<Ripples>,
     /// The target format (the sheet is drawn in it).
     format: wgpu::TextureFormat,
 }
@@ -331,6 +341,56 @@ fn margin_for(size: [u32; 2]) -> u32 {
 
 /// The page turn's cylinder radius, as a share of the screen's diagonal.
 const PAGE_RADIUS: f32 = 0.06;
+
+use fluoddity_core::ripples::MAX_DROPS;
+
+/// Rings on the water between worlds, on one screen, in its pixels (y
+/// down): `ripples.wgsl`'s uniforms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ripples {
+    /// Each drop: centre x, y, its leading ring's radius (0 or less: not
+    /// fallen yet), its strength 0..1. At most [`MAX_DROPS`].
+    pub drops: Vec<[f32; 4]>,
+    /// The leading rings' wavelength.
+    pub wavelength: f32,
+    /// A drop's train of rings, from its leading ring to its last.
+    pub train: f32,
+    /// Refraction: pixels the pictures move per unit of the water's slope.
+    pub refraction: f32,
+    /// The highlights' strength.
+    pub highlight: f32,
+    /// The water's calm: 0 moving, 1 still (the new world as it is).
+    pub calm: f32,
+    /// The old world's brightness (it fades to black as it is washed).
+    pub fading: f32,
+    /// How far a leading ring moves in a frame (rings that would strobe
+    /// fade).
+    pub step: f32,
+}
+
+impl Ripples {
+    fn bytes(&self, size: [u32; 2]) -> Vec<u8> {
+        let n = self.drops.len().min(MAX_DROPS);
+        let mut values = vec![
+            size[0] as f32,
+            size[1] as f32,
+            n as f32,
+            self.calm,
+            self.wavelength,
+            self.train,
+            self.refraction,
+            self.highlight,
+            self.fading,
+            self.step,
+            0.0,
+            0.0,
+        ];
+        for i in 0..MAX_DROPS {
+            values.extend(self.drops.get(i).filter(|_| i < n).unwrap_or(&[0.0; 4]));
+        }
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+}
 
 /// Premultiplied "over" blending: the caption's colour plus what shows
 /// through it.
@@ -421,6 +481,28 @@ impl Display {
             Some(OVER),
         );
         let page_uniforms = uniforms(device, "page turn uniforms", 32);
+
+        // Ours: rings on the water.
+        let ripple_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ripples"),
+            entries: &[
+                uniform_entry(0, fragment, None),
+                texture(1, fragment),
+                texture(2, fragment),
+                sampler(3, fragment),
+            ],
+        });
+        let module = shader(device, "ripples", shaders::RIPPLES);
+        let ripple_pipeline = pipeline(
+            device,
+            "ripples",
+            &[&ripple_layout],
+            &module,
+            "vs_main",
+            format,
+            None,
+        );
+        let ripple_uniforms = uniforms(device, "ripple uniforms", 48 + 16 * MAX_DROPS as u64);
 
         // Particles.
         let particle_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -812,6 +894,11 @@ impl Display {
             page_uniforms,
             page: None,
             page_turn: None,
+            ripple_pipeline,
+            ripple_layout,
+            ripple_uniforms,
+            fresh: None,
+            ripples: None,
             format,
             samples_taken: 0,
             direct: true,
@@ -1080,8 +1167,16 @@ impl Display {
         if self.samples_taken == 0 {
             return;
         }
-        self.assemble(encoder, target, view, look);
-        self.draw_page(encoder, target);
+        if self.ripples.is_some()
+            && let Some(fresh) = self.fresh_target()
+        {
+            // The new world into fresh, then both through the water.
+            self.assemble(encoder, &fresh, view, look);
+            self.draw_ripples(encoder, target);
+        } else {
+            self.assemble(encoder, target, view, look);
+            self.draw_page(encoder, target);
+        }
         self.draw_subtitle(encoder, target);
     }
 
@@ -1154,6 +1249,58 @@ impl Display {
         });
         self.assemble(encoder, &sheet.view, view, look);
         self.page = Some((sheet, group));
+    }
+
+    /// The fresh picture's view (made once, with the group that binds it
+    /// and the sheet; a display keeps its size); none before a sheet is
+    /// kept.
+    fn fresh_target(&mut self) -> Option<wgpu::TextureView> {
+        if self.fresh.is_none() {
+            let (sheet, _) = self.page.as_ref()?;
+            let fresh = target(&self.device, "fresh", self.size, self.format);
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("ripples"),
+                layout: &self.ripple_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.ripple_uniforms.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&sheet.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&fresh.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            self.fresh = Some((fresh, group));
+        }
+        self.fresh.as_ref().map(|(t, _)| t.view.clone())
+    }
+
+    /// The sheet and the fresh picture through the water, into `target`.
+    fn draw_ripples(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        let (Some(ripples), Some((_, group))) = (&self.ripples, &self.fresh) else {
+            return;
+        };
+        self.queue
+            .write_buffer(&self.ripple_uniforms, 0, &ripples.bytes(self.size));
+        draw(
+            encoder,
+            "ripples",
+            target,
+            BLACK,
+            &self.ripple_pipeline,
+            &[(group, &[])],
+            1,
+        );
     }
 
     /// The sheet over `target`, turned `page_turn` of the way: its corner

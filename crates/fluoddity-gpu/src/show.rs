@@ -24,9 +24,11 @@ use fluoddity_core::framing::Mood;
 use fluoddity_core::layout::Layout;
 use fluoddity_core::palette::{Kind, Palette};
 use fluoddity_core::preset::Preset;
+use fluoddity_core::ripples::Rain;
 use fluoddity_core::search::Rng;
 use fluoddity_core::subtitles::{self, Caption, Timeline};
 
+use crate::display::Ripples;
 use crate::evolve::{Birth, Evolver};
 use crate::frame::{Screen, frame};
 use crate::framing::Framing;
@@ -85,6 +87,8 @@ pub struct ShowOptions {
     /// The colour merge's strength (0 off, up to 1): a creature two
     /// species merged into takes one colour (`Display::merge_colours`).
     pub merge_colours: f32,
+    /// How one world gives way to the next.
+    pub transition: Transition,
 }
 
 /// The show's hue tilt (the owner: colours should gently follow the rising
@@ -208,6 +212,7 @@ impl ShowOptions {
             hue_tilt: HUE_TILT,
             hour: None,
             merge_colours: MERGE_COLOURS,
+            transition: Transition::default(),
         }
     }
 }
@@ -227,13 +232,44 @@ fn world_caption(evolving: bool, preset: &Preset, with: &[&Preset]) -> Caption {
     }
 }
 
+/// How one world gives way to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Transition {
+    /// Drops fall on the old world and their rings wash it away (ours;
+    /// `fluoddity_core::ripples`).
+    #[default]
+    Rings,
+    /// The old world fades to black and its page turns.
+    Page,
+}
+
+/// Before rings, the old world fades (still running) to this share of its
+/// brightness, and stops only then, nearly dark, under the drops (the owner:
+/// "The old world is very noticeably stopping before disappearing", then
+/// "The fade is too slow. We can do it faster and to the greater degree";
+/// total black was tried and read less like water: "I think the previous
+/// was better"): a glimmer the rings still visibly wash away.
+pub const RINGS_CLOSE_TO: f32 = 0.03;
+
+/// How long that fade takes, in seconds.
+pub const RINGS_CLOSE_SECONDS: f64 = 0.3;
+
+/// The rings' refraction: the pictures move up to this many wavelengths
+/// where the water is steepest (above ~0.15 the picture folds over itself
+/// between crests: staircase artefacts).
+pub const RING_REFRACTION: f64 = 0.12;
+
+/// The rings' highlights.
+pub const RING_HIGHLIGHT: f32 = 1.0;
+
 /// How long a page turn takes, in seconds (the owner: 2, then "shorter,
 /// maybe 1 sec").
 pub const TURN_SECONDS: f64 = 1.0;
 
-/// How long the old world fades to black, still running, before its page
-/// turns (a page of a stopped world was a visible stop: the owner, "quickly
-/// fade it to black before stopping, and then immediately turn the page").
+/// How long the old world fades, still running, before its page turns or
+/// the drops fall (a still of a world was a visible stop: the owner,
+/// "quickly fade it to black before stopping, and then immediately turn the
+/// page"; before rings it fades to [`RINGS_CLOSE_TO`]).
 pub const CLOSE_SECONDS: f64 = 0.5;
 
 /// The first world stays black this long before it fades in: the first
@@ -268,8 +304,10 @@ pub struct Show {
     queued: Option<isize>,
     /// The world fading out, when it began, and the world to play next.
     closing: Option<(f64, isize)>,
-    /// When the page turn began, on the clock.
+    /// When the page turn (or the rings) began, on the clock.
     turn_start: Option<f64>,
+    /// The rings' drops, while they fall.
+    rain: Option<Rain>,
     /// The look of the last frame (the page is kept as it was shown).
     last_look: Look,
     /// Worlds played so far (the tour's slots are drawn by it).
@@ -330,6 +368,7 @@ impl Show {
             queued: None,
             closing: None,
             turn_start: None,
+            rain: None,
             palette,
             palettes: 1,
             captions,
@@ -684,6 +723,44 @@ impl Show {
         })
     }
 
+    /// How long the old world fades before the transition.
+    fn close_seconds(&self) -> f64 {
+        match self.options.transition {
+            Transition::Rings => RINGS_CLOSE_SECONDS,
+            Transition::Page => CLOSE_SECONDS,
+        }
+    }
+
+    /// The rings `elapsed` seconds in, on screen `index` of the desk, a
+    /// target of `size` pixels; none without rain.
+    fn ripples(&self, index: usize, size: [u32; 2], elapsed: f64) -> Option<Ripples> {
+        let rain = self.rain.as_ref()?;
+        let screen = *self.desk.as_ref()?.screens.get(index)?;
+        let scale = f64::from(size[0]) / screen.w.max(1.0);
+        let px = |v: f64| (v * scale) as f32;
+        Some(Ripples {
+            drops: rain
+                .drops
+                .iter()
+                .map(|d| {
+                    [
+                        px(d.centre[0] - screen.x),
+                        px(d.centre[1] - screen.y),
+                        px(rain.radius(d, elapsed)),
+                        d.strength as f32,
+                    ]
+                })
+                .collect(),
+            wavelength: px(rain.wavelength),
+            train: px(rain.train()),
+            refraction: px(RING_REFRACTION * rain.wavelength),
+            highlight: RING_HIGHLIGHT,
+            calm: Rain::calm(elapsed) as f32,
+            fading: Rain::fading(elapsed) as f32,
+            step: px(rain.speed / f64::from(self.options.fps.max(1))),
+        })
+    }
+
     /// One frame on `outputs`, `dt` seconds after the last (the reference
     /// screen's index on the desk: the captions show there): the next
     /// world when this one's slot is over or a key asked (each screen's
@@ -714,12 +791,12 @@ impl Show {
                 let start = self.closing.map_or(self.time, |(start, _)| start);
                 self.closing = Some((start, index));
             } else {
-                self.closing = Some((self.time - CLOSE_SECONDS, index));
+                self.closing = Some((self.time - self.close_seconds(), index));
             }
         }
         let change = self
             .closing
-            .filter(|&(start, _)| self.time - start >= CLOSE_SECONDS)
+            .filter(|&(start, _)| self.time - start >= self.close_seconds())
             .map(|(_, index)| index);
         if let Some(index) = change {
             self.closing = None;
@@ -732,6 +809,13 @@ impl Show {
                 }
                 gpu.queue.submit([encoder.finish()]);
                 self.turn_start = Some(self.time);
+                self.rain = match (self.options.transition, &self.desk) {
+                    (Transition::Rings, Some(desk)) => Some(Rain::new(
+                        desk,
+                        &mut Rng::new(0x7269_6e67 ^ self.worlds.wrapping_mul(0x9e37_79b9)),
+                    )),
+                    _ => None,
+                };
             }
             self.set_preset(index);
             self.first_world = false;
@@ -746,17 +830,31 @@ impl Show {
             );
         }
         if let Some((start, _)) = self.closing {
-            let t = ((self.time - start) / CLOSE_SECONDS).clamp(0.0, 1.0) as f32;
-            look.brightness *= 1.0 - t * t * (3.0 - 2.0 * t);
+            let t = ((self.time - start) / self.close_seconds()).clamp(0.0, 1.0) as f32;
+            // Before rings only down to a glimmer: the rings wash the rest.
+            let floor = match self.options.transition {
+                Transition::Rings => RINGS_CLOSE_TO,
+                Transition::Page => 0.0,
+            };
+            look.brightness *= 1.0 - (1.0 - floor) * t * t * (3.0 - 2.0 * t);
         }
         self.last_look = look;
-        let turn = self
+        let seconds = if self.rain.is_some() {
+            fluoddity_core::ripples::SECONDS
+        } else {
+            TURN_SECONDS
+        };
+        let elapsed = self
             .turn_start
-            .map(|start| ((self.time - start) / TURN_SECONDS) as f32)
-            .filter(|t| *t < 1.0);
-        if turn.is_none() {
+            .map(|start| self.time - start)
+            .filter(|e| *e < seconds);
+        if elapsed.is_none() {
             self.turn_start = None;
+            self.rain = None;
         }
+        let turn = elapsed
+            .filter(|_| self.rain.is_none())
+            .map(|e| (e / TURN_SECONDS) as f32);
         let caption = self.captions.at(self.time);
         if let Some(framing) = &mut self.framing {
             let dt = if self.options.headless {
@@ -772,6 +870,10 @@ impl Show {
             .iter()
             .map(|o| self.view(o.index, o.display.size()))
             .collect();
+        let mut waters: Vec<Option<Ripples>> = outputs
+            .iter()
+            .map(|o| elapsed.and_then(|e| self.ripples(o.index, o.display.size(), e)))
+            .collect();
         // Flashing worlds run no faster than their pace (`showcase::PACED`).
         let steps = fluoddity_core::showcase::steps_for(
             self.current(),
@@ -784,11 +886,13 @@ impl Show {
         let mut screens: Vec<Screen<'_>> = outputs
             .iter_mut()
             .zip(views)
-            .filter_map(|(o, view)| {
+            .zip(waters.iter_mut())
+            .filter_map(|((o, view), water)| {
                 o.display.palette.clone_from(&self.palette);
                 o.display.hue_tilt = self.options.hue_tilt;
                 o.display.merge_colours = self.options.merge_colours;
                 o.display.page_turn = turn;
+                o.display.ripples = water.take();
                 let mine = o.index == reference;
                 o.display.set_caption(caption.filter(|_| mine).map(|c| c.0));
                 o.display.subtitle_opacity = caption.filter(|_| mine).map_or(0.0, |c| c.1);

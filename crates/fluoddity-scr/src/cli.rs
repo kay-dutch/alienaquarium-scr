@@ -52,6 +52,25 @@ pub enum PaletteArg {
     Animal,
 }
 
+/// How one world gives way to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TransitionArg {
+    /// Drops fall on the old world and their rings wash it away.
+    Rings,
+    /// The old world fades to black and its page turns.
+    Page,
+}
+
+impl TransitionArg {
+    /// The show's.
+    pub fn transition(self) -> fluoddity_gpu::show::Transition {
+        match self {
+            TransitionArg::Rings => fluoddity_gpu::show::Transition::Rings,
+            TransitionArg::Page => fluoddity_gpu::show::Transition::Page,
+        }
+    }
+}
+
 /// The look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum LookArg {
@@ -241,6 +260,10 @@ pub struct Cli {
     /// grey their light adds up to; the strength, 0 (off) to 1.
     #[arg(long, default_value_t = fluoddity_gpu::show::MERGE_COLOURS, value_name = "0-1")]
     pub merge_colours: f32,
+
+    /// How one world gives way to the next.
+    #[arg(long, value_enum, default_value_t = TransitionArg::Rings)]
+    pub transition: TransitionArg,
 
     /// No captions (the name at the start, each world's as it begins).
     #[arg(long)]

@@ -454,6 +454,7 @@ fn dump(cli: &Cli, plan: Plan, with: &[&Preset], out: Out<'_>) -> Result<()> {
         cell_types: cell_types(cli),
         hue_tilt: cli.hue_tilt,
         merge_colours: cli.merge_colours,
+        transition: cli.transition.transition(),
         hour: cli.hour,
         evolve: cli.evolve.then_some(fluoddity_gpu::show::Evolve {
             lineages: cli.lineages,
@@ -956,6 +957,7 @@ fn main() -> Result<()> {
                     cell_types: cell_types(&cli),
                     hue_tilt: cli.hue_tilt,
                     merge_colours: cli.merge_colours,
+                    transition: cli.transition.transition(),
                     hour: cli.hour,
                     evolve: evolving.then_some(fluoddity_gpu::show::Evolve {
                         lineages: None,

@@ -15,6 +15,7 @@ pub mod metrics;
 pub mod pack;
 pub mod palette;
 pub mod preset;
+pub mod ripples;
 pub mod search;
 pub mod settings;
 pub mod showcase;
