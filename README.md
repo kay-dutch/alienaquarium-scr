@@ -36,6 +36,8 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
   animal (a tiger, a coral snake, a nudibranch...), or in Fluoddity's
   rainbow.
 - **Subtitles**: each world's name as it begins, in Cinzel.
+- **Water rings between worlds**: drops fall on the old world, and their
+  rings wash it away to bring in the next.
 - **Light on the machine**: idle process priority, 60 frames a second by
   default (30 or 15 in Options for less), nothing drawn while the displays
   are off or every window is covered.
