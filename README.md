@@ -2,6 +2,15 @@
   <img src="docs/banner.png" alt="Alien Aquarium, a screen saver for macOS and Windows" width="820">
 </h1>
 
+<p align="center">
+  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/kay-dutch/alienaquarium-scr?style=for-the-badge&labelColor=0B0612&color=7A2BD0"></a>
+  <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/Rust-0B0612.svg?style=for-the-badge&logo=rust&logoColor=white"></a>
+  <a href="https://github.com/kay-dutch/alienaquarium-scr/releases"><img alt="Release" src="https://img.shields.io/github/v/release/kay-dutch/alienaquarium-scr?style=for-the-badge&labelColor=0B0612&color=7A2BD0&label=release"></a>
+  <a href="https://github.com/kay-dutch/alienaquarium-scr/actions/workflows/release.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/kay-dutch/alienaquarium-scr/release.yml?style=for-the-badge&labelColor=0B0612&label=build"></a>
+  <a href="https://github.com/kay-dutch/alienaquarium-scr/releases"><img alt="Platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows-screen%20saver-44BB00?style=for-the-badge&labelColor=0B0612"></a>
+  <a href="https://patreon.com/k_dutch"><img alt="Patreon" src="docs/patreon.svg"></a>
+</p>
+
 <p align="center"><b><a href="https://www.youtube.com/watch?v=p4HbzoYNv6E">▶ Watch the demo on YouTube</a></b></p>
 
 Alien Aquarium is a macOS and Windows screen saver teeming with creatures unlike anything on Earth: jellies, comets, crawling flowers, and colonies that split and merge.
