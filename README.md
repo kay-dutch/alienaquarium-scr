@@ -42,6 +42,8 @@ Alien Aquarium is inspired by [Fluoddity](https://github.com/aphid91/Fluoddity) 
   default (30 or 15 in Options for less), nothing drawn while the displays
   are off or every window is covered.
 
+<img src="docs/performance.jpg" alt="Light on the machine: about 23 % of one CPU core at 60 fps on a MacBook Pro M1 Pro, 3.5 ms of GPU time a frame, and no drawing while the displays are off or covered" width="820">
+
 ## Installing
 
 Download the latest release from the
